@@ -1,0 +1,98 @@
+{
+  "id": "urmail-ai",
+  "name": "AI Mail Assistant",
+  "version": "1.0.0",
+  "publisher": "urmail-official",
+  "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
+  "license": "AGPL-3.0",
+  "min_host_version": "1.0.0",
+  "wasm": {
+    "memory_max_mb": 64,
+    "call_timeout_ms": 60000,
+    "tick_timeout_ms": 10000,
+    "max_instances": 8
+  },
+  "scopes": [],
+  "delegated_scopes": [
+    "mail:read",
+    "ai:summarize"
+  ],
+  "events": [],
+  "routes": [],
+  "allowed_hosts": [
+    "*"
+  ],
+  "ticks": [],
+  "actions": [
+    {
+      "id": "test",
+      "label_key": "plugin.ai.action.test",
+      "kind": "primary"
+    }
+  ],
+  "hooks": [],
+  "ui_slots": [],
+  "config_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "provider": {
+        "type": "string",
+        "enum": ["openai", "anthropic", "azure", "ollama"],
+        "default": "openai"
+      },
+      "endpoint": {
+        "type": "string",
+        "default": "https://api.openai.com/v1"
+      },
+      "api_key": {
+        "type": "string",
+        "format": "password"
+      },
+      "model": {
+        "type": "string",
+        "default": "gpt-4o-mini"
+      },
+      "allow_private_endpoint": {
+        "type": "boolean",
+        "default": false
+      },
+      "allowed_private_endpoints": {
+        "type": "array",
+        "items": { "type": "string" },
+        "default": []
+      },
+      "enable_reading_assist": {
+        "type": "boolean",
+        "default": true
+      },
+      "enable_writing_assist": {
+        "type": "boolean",
+        "default": true
+      },
+      "enable_phishing_check": {
+        "type": "boolean",
+        "default": true
+      },
+      "personal_byok_mode": {
+        "type": "string",
+        "enum": ["disabled", "approved", "public"],
+        "default": "public"
+      },
+      "approved_byok_endpoints": {
+        "type": "array",
+        "items": { "type": "string" },
+        "default": []
+      },
+      "daily_call_limit_per_mailbox": {
+        "type": "integer",
+        "default": 200
+      },
+      "daily_token_limit_per_mailbox": {
+        "type": "integer",
+        "default": 500000
+      }
+    }
+  }
+}

@@ -1,0 +1,826 @@
+package aiapp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	ttlCacheSeconds    int64 = 86400   // 24 hours
+	ttlQuotaSeconds    int64 = 172800  // 48 hours
+	ttlPhishingSeconds int64 = 2592000 // 30 days
+)
+
+// PluginConfig holds the operator-configured settings for urmail-ai.
+type PluginConfig struct {
+	Provider                  string   `json:"provider"`
+	Endpoint                  string   `json:"endpoint"`
+	APIKey                    string   `json:"api_key"`
+	Model                     string   `json:"model"`
+	AllowPrivateEndpoint      bool     `json:"allow_private_endpoint"`
+	AllowedPrivateEndpoints   []string `json:"allowed_private_endpoints"`
+	EnableReadingAssist       bool     `json:"enable_reading_assist"`
+	EnableWritingAssist       bool     `json:"enable_writing_assist"`
+	EnablePhishingCheck       bool     `json:"enable_phishing_check"`
+	PersonalBYOKMode          string   `json:"personal_byok_mode"`
+	ApprovedBYOKEndpoints     []string `json:"approved_byok_endpoints"`
+	DailyCallLimitPerMailbox  int      `json:"daily_call_limit_per_mailbox"`
+	DailyTokenLimitPerMailbox int      `json:"daily_token_limit_per_mailbox"`
+}
+
+func defaultPluginConfig() PluginConfig {
+	return PluginConfig{
+		Provider:                  ProviderOpenAI,
+		Endpoint:                  "https://api.openai.com/v1",
+		Model:                     "gpt-4o-mini",
+		EnableReadingAssist:       true,
+		EnableWritingAssist:       true,
+		EnablePhishingCheck:       true,
+		PersonalBYOKMode:          "public",
+		DailyCallLimitPerMailbox:  200,
+		DailyTokenLimitPerMailbox: 500000,
+	}
+}
+
+type userAIConfig struct {
+	UseCustom     bool   `json:"use_custom"`
+	Provider      string `json:"provider"`
+	Endpoint      string `json:"endpoint"`
+	Model         string `json:"model"`
+	APIKey        string `json:"api_key,omitempty"`
+	KeyConfigured bool   `json:"key_configured,omitempty"`
+	ClearAPIKey   bool   `json:"clear_api_key,omitempty"`
+}
+
+type consentRecord struct {
+	AllowCloud bool  `json:"allow_cloud"`
+	UpdatedAt  int64 `json:"updated_at"`
+}
+
+type quotaRecord struct {
+	Calls  int `json:"calls"`
+	Tokens int `json:"tokens"`
+}
+
+type cachedResult struct {
+	Result          json.RawMessage `json:"result"`
+	TemplateVersion int             `json:"template_version"`
+}
+
+// WASMPlugin implements the urmail-ai WASM plugin lifecycle and HTTP handlers.
+type WASMPlugin struct {
+	plat Platform
+
+	mu        sync.Mutex
+	cfg       PluginConfig
+	cfgLoaded bool
+}
+
+// NewWASMPlugin constructs a WASMPlugin bound to plat.
+func NewWASMPlugin(plat Platform) (*WASMPlugin, error) {
+	if plat == nil {
+		return nil, errors.New("aiapp: nil platform")
+	}
+	return &WASMPlugin{plat: plat}, nil
+}
+
+// InvalidateConfig clears the cached plugin configuration.
+func (p *WASMPlugin) InvalidateConfig() {
+	p.mu.Lock()
+	p.cfgLoaded = false
+	p.mu.Unlock()
+}
+
+func (p *WASMPlugin) loadConfig(ctx context.Context) (PluginConfig, error) {
+	p.mu.Lock()
+	if p.cfgLoaded {
+		cfg := p.cfg
+		p.mu.Unlock()
+		return cfg, nil
+	}
+	p.mu.Unlock()
+
+	resp, err := p.plat.HostAPICall(ctx, HostAPICallRequest{
+		Method: "GET",
+		Path:   "/api/plugin/v1/self/config",
+	})
+	if err != nil {
+		return PluginConfig{}, err
+	}
+	if resp.Error != "" {
+		return PluginConfig{}, errors.New(resp.Error)
+	}
+	if resp.Status < 200 || resp.Status >= 300 {
+		return PluginConfig{}, fmt.Errorf("self/config returned HTTP %d", resp.Status)
+	}
+	rawBody, err := base64.StdEncoding.DecodeString(resp.BodyB64)
+	if err != nil {
+		return PluginConfig{}, err
+	}
+	var envelope struct {
+		Config json.RawMessage `json:"config"`
+	}
+	if err := json.Unmarshal(rawBody, &envelope); err != nil {
+		return PluginConfig{}, err
+	}
+
+	cfg := defaultPluginConfig()
+	if len(envelope.Config) > 0 {
+		if err := json.Unmarshal(envelope.Config, &cfg); err != nil {
+			return PluginConfig{}, err
+		}
+	}
+	if cfg.Provider == "" {
+		cfg.Provider = ProviderOpenAI
+	}
+	if cfg.PersonalBYOKMode == "" {
+		cfg.PersonalBYOKMode = "public"
+	}
+
+	p.mu.Lock()
+	p.cfg = cfg
+	p.cfgLoaded = true
+	p.mu.Unlock()
+	return cfg, nil
+}
+
+// HandleAction handles console management actions (such as "test").
+func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) ActionResponse {
+	if req.ActionID != "test" {
+		return ActionResponse{OK: false, Error: "unknown action: " + req.ActionID}
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return ActionResponse{OK: false, Error: err.Error()}
+	}
+	models, err := fetchModelsWithProvider(ctx, p.plat, providerConfig{
+		Kind:     cfg.Provider,
+		Endpoint: cfg.Endpoint,
+		Model:    cfg.Model,
+		APIKey:   cfg.APIKey,
+	})
+	if err != nil {
+		return ActionResponse{OK: false, Error: err.Error()}
+	}
+	data, _ := json.Marshal(map[string]any{"models": models, "provider": cfg.Provider})
+	return ActionResponse{
+		OK:         true,
+		MessageKey: "plugin.ai.action.test_ok",
+		Data:       data,
+	}
+}
+
+// HandleHTTP dispatches internal HTTP calls from core proxy / gateway.
+func (p *WASMPlugin) HandleHTTP(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	switch {
+	case req.Method == http.MethodGet && req.Path == "/v1/mailbox/target":
+		return p.handleMailboxTarget(ctx, req)
+	case req.Method == http.MethodGet && req.Path == "/v1/mailbox/settings":
+		return p.handleGetMailboxSettings(ctx, req)
+	case req.Method == http.MethodPut && req.Path == "/v1/mailbox/settings":
+		return p.handlePutMailboxSettings(ctx, req)
+	case req.Method == http.MethodPost && req.Path == "/v1/mailbox/consent":
+		return p.handleMailboxConsent(ctx, req)
+	case req.Method == http.MethodPost && req.Path == "/v1/mailbox/models":
+		return p.handleMailboxModels(ctx, req)
+	case req.Method == http.MethodPost && req.Path == "/v1/mailbox/assist":
+		return p.handleMailboxAssist(ctx, req)
+	case req.Method == http.MethodGet && req.Path == "/v1/mailbox/phishing":
+		return p.handleGetPhishing(ctx, req)
+	case req.Method == http.MethodPost && req.Path == "/v1/plugin/summarize":
+		return p.handlePluginSummarize(ctx, req)
+	default:
+		return jsonError(404, "NOT_FOUND", "route not found")
+	}
+}
+
+func (p *WASMPlugin) handleMailboxTarget(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+
+	userCfg, hasCustom, _ := p.getUserConfig(ctx, mailboxID)
+	activeProvider := cfg.Provider
+	activeModel := cfg.Model
+	activeEndpoint := cfg.Endpoint
+	isCustom := false
+	allowed := cfg.Endpoint != "" && cfg.Model != ""
+
+	if hasCustom && userCfg.UseCustom && cfg.PersonalBYOKMode != "disabled" {
+		if err := validateBYOKGovernance(cfg, userCfg.Endpoint); err == nil {
+			isCustom = true
+			activeProvider = userCfg.Provider
+			activeModel = userCfg.Model
+			activeEndpoint = userCfg.Endpoint
+			allowed = activeEndpoint != "" && activeModel != ""
+		}
+	}
+
+	isCloud := isCloudEndpoint(activeProvider, activeEndpoint)
+	consentRequired := false
+	if isCloud && !isCustom && allowed {
+		consented, _ := p.hasCloudConsent(ctx, mailboxID)
+		consentRequired = !consented
+	}
+
+	quota := p.getDailyQuota(ctx, mailboxID)
+	return jsonResponse(200, map[string]any{
+		"enabled":            true,
+		"plugin_enabled":     true,
+		"allowed":            allowed,
+		"is_custom":          isCustom,
+		"provider":           activeProvider,
+		"model":              activeModel,
+		"endpoint":           activeEndpoint,
+		"is_cloud":           isCloud,
+		"consent_required":   consentRequired,
+		"personal_byok_mode": cfg.PersonalBYOKMode,
+		"approved_endpoints": cfg.ApprovedBYOKEndpoints,
+		"features": map[string]bool{
+			"reading_assist": cfg.EnableReadingAssist,
+			"writing_assist": cfg.EnableWritingAssist,
+			"phishing_check": cfg.EnablePhishingCheck,
+		},
+		"quota": map[string]int{
+			"daily_call_limit":  cfg.DailyCallLimitPerMailbox,
+			"used_calls":        quota.Calls,
+			"daily_token_limit": cfg.DailyTokenLimitPerMailbox,
+			"used_tokens":       quota.Tokens,
+		},
+	})
+}
+
+func (p *WASMPlugin) handleGetMailboxSettings(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+	userCfg, hasCustom, _ := p.getUserConfig(ctx, mailboxID)
+	if !hasCustom {
+		userCfg = userAIConfig{Provider: ProviderOpenAI}
+	}
+	userCfg.KeyConfigured = strings.TrimSpace(userCfg.APIKey) != ""
+	userCfg.APIKey = ""
+	userCfg.ClearAPIKey = false
+
+	consented, _ := p.hasCloudConsent(ctx, mailboxID)
+	quota := p.getDailyQuota(ctx, mailboxID)
+
+	return jsonResponse(200, map[string]any{
+		"ai":                 userCfg,
+		"personal_byok_mode": cfg.PersonalBYOKMode,
+		"approved_endpoints": cfg.ApprovedBYOKEndpoints,
+		"cloud_consented":    consented,
+		"quota": map[string]int{
+			"daily_call_limit":  cfg.DailyCallLimitPerMailbox,
+			"used_calls":        quota.Calls,
+			"daily_token_limit": cfg.DailyTokenLimitPerMailbox,
+			"used_tokens":       quota.Tokens,
+		},
+	})
+}
+
+func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+	var incoming userAIConfig
+	if err := decodeRequestJSON(req.BodyB64, &incoming); err != nil {
+		return jsonError(400, "INVALID_PARAMS", "invalid json")
+	}
+	if incoming.UseCustom && cfg.PersonalBYOKMode == "disabled" {
+		return jsonError(403, "AI_PERSONAL_BYOK_DISABLED", "personal BYOK is disabled")
+	}
+	if incoming.UseCustom {
+		if err := validateBYOKGovernance(cfg, incoming.Endpoint); err != nil {
+			return jsonError(403, "AI_ENDPOINT_FORBIDDEN", err.Error())
+		}
+	}
+
+	existing, _, _ := p.getUserConfig(ctx, mailboxID)
+	secret := strings.TrimSpace(incoming.APIKey)
+	if incoming.ClearAPIKey {
+		secret = ""
+	} else if secret == "" {
+		secret = existing.APIKey
+	}
+
+	toSave := userAIConfig{
+		UseCustom: incoming.UseCustom,
+		Provider:  strings.TrimSpace(incoming.Provider),
+		Endpoint:  strings.TrimSpace(incoming.Endpoint),
+		Model:     strings.TrimSpace(incoming.Model),
+		APIKey:    secret,
+	}
+	if toSave.Provider == "" {
+		toSave.Provider = ProviderOpenAI
+	}
+	raw, _ := json.Marshal(toSave) //nolint:gosec // user_cfg KV stores per-mailbox BYOK key inside isolated plugin KV
+	if err := p.plat.KVPut(ctx, fmt.Sprintf("user_cfg:%d", mailboxID), raw, 0); err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+
+	toSave.KeyConfigured = toSave.APIKey != ""
+	toSave.APIKey = ""
+	return jsonResponse(200, map[string]any{"ai": toSave})
+}
+
+func (p *WASMPlugin) handleMailboxConsent(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	var body struct {
+		AllowCloud bool `json:"allow_cloud"`
+	}
+	if err := decodeRequestJSON(req.BodyB64, &body); err != nil {
+		return jsonError(400, "INVALID_PARAMS", "invalid json")
+	}
+	rec := consentRecord{
+		AllowCloud: body.AllowCloud,
+		UpdatedAt:  p.plat.NowUnix(),
+	}
+	raw, _ := json.Marshal(rec)
+	if err := p.plat.KVPut(ctx, fmt.Sprintf("consent:%d", mailboxID), raw, 0); err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+	return jsonResponse(200, map[string]any{"allow_cloud": body.AllowCloud})
+}
+
+func (p *WASMPlugin) handleMailboxModels(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+	var body struct {
+		Provider string `json:"provider"`
+		Endpoint string `json:"endpoint"`
+		Model    string `json:"model"`
+		APIKey   string `json:"api_key"`
+	}
+	_ = decodeRequestJSON(req.BodyB64, &body)
+
+	var pCfg providerConfig
+	if strings.TrimSpace(body.Endpoint) != "" {
+		if cfg.PersonalBYOKMode == "disabled" {
+			return jsonError(403, "AI_PERSONAL_BYOK_DISABLED", "personal BYOK is disabled")
+		}
+		if err := validateBYOKGovernance(cfg, body.Endpoint); err != nil {
+			return jsonError(403, "AI_ENDPOINT_FORBIDDEN", err.Error())
+		}
+		key := strings.TrimSpace(body.APIKey)
+		if key == "" {
+			if saved, ok, _ := p.getUserConfig(ctx, mailboxID); ok && strings.TrimRight(saved.Endpoint, "/") == strings.TrimRight(body.Endpoint, "/") {
+				key = saved.APIKey
+			}
+		}
+		pCfg = providerConfig{
+			Kind:     body.Provider,
+			Endpoint: body.Endpoint,
+			Model:    body.Model,
+			APIKey:   key,
+		}
+	} else {
+		pCfg = providerConfig{
+			Kind:     cfg.Provider,
+			Endpoint: cfg.Endpoint,
+			Model:    cfg.Model,
+			APIKey:   cfg.APIKey,
+		}
+	}
+
+	models, err := fetchModelsWithProvider(ctx, p.plat, pCfg)
+	if err != nil {
+		return mapProviderError(err)
+	}
+	return jsonResponse(200, map[string]any{"status": "reachable", "models": models})
+}
+
+func (p *WASMPlugin) handleMailboxAssist(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+
+	var input struct {
+		Operation      string `json:"operation"`
+		Subject        string `json:"subject"`
+		Body           string `json:"body"`
+		From           string `json:"from"`
+		Draft          string `json:"draft"`
+		Instruction    string `json:"instruction"`
+		TargetLanguage string `json:"target_language"`
+		LengthLimit    int    `json:"length_limit"`
+		Folder         string `json:"folder"`
+		UID            uint32 `json:"uid"`
+		UIDValidity    uint32 `json:"uid_validity"`
+		ConsentCloud   bool   `json:"consent_cloud"`
+	}
+	if err := decodeRequestJSON(req.BodyB64, &input); err != nil {
+		return jsonError(400, "INVALID_PARAMS", "invalid json")
+	}
+
+	if !isOperationAllowed(cfg, input.Operation) {
+		return jsonError(403, "AI_DISABLED", "requested AI feature is disabled")
+	}
+
+	if input.Operation == "draft_new" && input.Body == "" {
+		input.Body = input.Instruction
+	}
+
+	opIn := operationInput{
+		Operation:      input.Operation,
+		Subject:        input.Subject,
+		Body:           input.Body,
+		From:           input.From,
+		Draft:          input.Draft,
+		Instruction:    input.Instruction,
+		TargetLanguage: input.TargetLanguage,
+		LengthLimit:    input.LengthLimit,
+	}
+	compReq, tplVersion, err := buildPromptRequest(p.plat, opIn)
+	if err != nil {
+		return jsonError(400, "INVALID_PARAMS", err.Error())
+	}
+
+	// Resolve active provider (custom BYOK vs platform default)
+	pCfg := providerConfig{
+		Kind:     cfg.Provider,
+		Endpoint: cfg.Endpoint,
+		Model:    cfg.Model,
+		APIKey:   cfg.APIKey,
+	}
+	isCustom := false
+	if userCfg, hasCustom, _ := p.getUserConfig(ctx, mailboxID); hasCustom && userCfg.UseCustom {
+		if cfg.PersonalBYOKMode == "disabled" {
+			return jsonError(403, "AI_PERSONAL_BYOK_DISABLED", "personal BYOK is disabled")
+		}
+		if err := validateBYOKGovernance(cfg, userCfg.Endpoint); err != nil {
+			return jsonError(403, "AI_ENDPOINT_FORBIDDEN", err.Error())
+		}
+		isCustom = true
+		pCfg = providerConfig{
+			Kind:     userCfg.Provider,
+			Endpoint: userCfg.Endpoint,
+			Model:    userCfg.Model,
+			APIKey:   userCfg.APIKey,
+		}
+	}
+
+	if !isCustom && isCloudEndpoint(pCfg.Kind, pCfg.Endpoint) {
+		consented, _ := p.hasCloudConsent(ctx, mailboxID)
+		if !consented {
+			if input.ConsentCloud {
+				rawConsent, _ := json.Marshal(consentRecord{AllowCloud: true, UpdatedAt: p.plat.NowUnix()})
+				_ = p.plat.KVPut(ctx, fmt.Sprintf("consent:%d", mailboxID), rawConsent, 0)
+			} else {
+				return jsonError(403, "AI_CLOUD_CONSENT_REQUIRED", "cloud AI consent required")
+			}
+		}
+	}
+
+	if !isCustom {
+		quota := p.getDailyQuota(ctx, mailboxID)
+		if (cfg.DailyCallLimitPerMailbox > 0 && quota.Calls >= cfg.DailyCallLimitPerMailbox) ||
+			(cfg.DailyTokenLimitPerMailbox > 0 && quota.Tokens >= cfg.DailyTokenLimitPerMailbox) {
+			return jsonError(429, "AI_QUOTA_EXCEEDED", "daily AI quota exceeded")
+		}
+	}
+
+	cacheKey := p.buildCacheKey(mailboxID, pCfg.Kind, pCfg.Model, opIn)
+	if rawCache, found, err := p.plat.KVGet(ctx, cacheKey); err == nil && found {
+		var cached cachedResult
+		if json.Unmarshal(rawCache, &cached) == nil && len(cached.Result) > 0 {
+			return jsonResponse(200, map[string]any{
+				"result":           cached.Result,
+				"degraded":         false,
+				"degrade_reason":   "",
+				"template_version": cached.TemplateVersion,
+				"cache_hit":        true,
+			})
+		}
+	}
+
+	compResp, err := completeWithProvider(ctx, p.plat, pCfg, compReq)
+	if err != nil {
+		return mapProviderError(err)
+	}
+	validated, err := validateOperationOutput(input.Operation, compResp.Content)
+	if err != nil {
+		return jsonError(502, "AI_UNAVAILABLE", "model returned invalid schema")
+	}
+
+	if !isCustom {
+		p.incrementDailyQuota(ctx, mailboxID, compResp.TotalTokens)
+	}
+
+	cacheBytes, _ := json.Marshal(cachedResult{Result: validated, TemplateVersion: tplVersion})
+	_ = p.plat.KVPut(ctx, cacheKey, cacheBytes, ttlCacheSeconds)
+
+	if input.Operation == "phishing" && input.Folder != "" && input.UIDValidity > 0 && input.UID > 0 {
+		phishKey := phishingKVKey(mailboxID, input.Folder, input.UIDValidity, input.UID)
+		_ = p.plat.KVPut(ctx, phishKey, validated, ttlPhishingSeconds)
+	}
+
+	return jsonResponse(200, map[string]any{
+		"result":           validated,
+		"degraded":         false,
+		"degrade_reason":   "",
+		"template_version": tplVersion,
+		"cache_hit":        false,
+	})
+}
+
+func (p *WASMPlugin) handleGetPhishing(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	params, _ := url.ParseQuery(req.Query)
+	folder := strings.TrimSpace(params.Get("folder"))
+	uidValidity64, _ := strconv.ParseUint(params.Get("uid_validity"), 10, 32)
+	uid64, _ := strconv.ParseUint(params.Get("uid"), 10, 32)
+	if folder == "" || uidValidity64 == 0 || uid64 == 0 {
+		return jsonError(400, "INVALID_PARAMS", "missing folder, uid_validity, or uid")
+	}
+	raw, found, err := p.plat.KVGet(ctx, phishingKVKey(mailboxID, folder, uint32(uidValidity64), uint32(uid64)))
+	if err != nil || !found || len(raw) == 0 {
+		return jsonResponse(200, map[string]any{})
+	}
+	return jsonResponse(200, map[string]any{"phishing": json.RawMessage(raw)})
+}
+
+func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+	if !cfg.EnableReadingAssist {
+		return jsonError(403, "AI_DISABLED", "reading assist is disabled")
+	}
+	var body struct {
+		MailboxID int64  `json:"mailbox_id"`
+		Subject   string `json:"subject"`
+		From      string `json:"from"`
+		Body      string `json:"body"`
+		Language  string `json:"language"`
+		MaxWords  int    `json:"max_words"`
+	}
+	if err := decodeRequestJSON(req.BodyB64, &body); err != nil {
+		return jsonError(400, "INVALID_PARAMS", "invalid json")
+	}
+	if body.MailboxID > 0 {
+		quota := p.getDailyQuota(ctx, body.MailboxID)
+		if (cfg.DailyCallLimitPerMailbox > 0 && quota.Calls >= cfg.DailyCallLimitPerMailbox) ||
+			(cfg.DailyTokenLimitPerMailbox > 0 && quota.Tokens >= cfg.DailyTokenLimitPerMailbox) {
+			return jsonError(429, "AI_QUOTA_EXCEEDED", "daily AI quota exceeded")
+		}
+	}
+
+	opIn := operationInput{
+		Operation:   "summarize",
+		Subject:     body.Subject,
+		From:        body.From,
+		Body:        body.Body,
+		LengthLimit: body.MaxWords * 6,
+	}
+	compReq, _, err := buildPromptRequest(p.plat, opIn)
+	if err != nil {
+		return jsonError(400, "INVALID_PARAMS", err.Error())
+	}
+	pCfg := providerConfig{
+		Kind:     cfg.Provider,
+		Endpoint: cfg.Endpoint,
+		Model:    cfg.Model,
+		APIKey:   cfg.APIKey,
+	}
+	compResp, err := completeWithProvider(ctx, p.plat, pCfg, compReq)
+	if err != nil {
+		return mapProviderError(err)
+	}
+	validated, err := validateOperationOutput("summarize", compResp.Content)
+	if err != nil {
+		return jsonError(502, "AI_UNAVAILABLE", "model returned invalid schema")
+	}
+	if body.MailboxID > 0 {
+		p.incrementDailyQuota(ctx, body.MailboxID, compResp.TotalTokens)
+	}
+	var sumObj struct {
+		Bullets  []string `json:"bullets"`
+		Language string   `json:"language"`
+	}
+	_ = json.Unmarshal(validated, &sumObj)
+	return jsonResponse(200, map[string]any{
+		"summary":  strings.Join(sumObj.Bullets, "\n"),
+		"language": sumObj.Language,
+		"model":    cfg.Model,
+	})
+}
+
+func (p *WASMPlugin) getUserConfig(ctx context.Context, mailboxID int64) (userAIConfig, bool, error) {
+	raw, found, err := p.plat.KVGet(ctx, fmt.Sprintf("user_cfg:%d", mailboxID))
+	if err != nil || !found {
+		return userAIConfig{}, false, err
+	}
+	var cfg userAIConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return userAIConfig{}, false, err
+	}
+	return cfg, true, nil
+}
+
+func (p *WASMPlugin) hasCloudConsent(ctx context.Context, mailboxID int64) (bool, error) {
+	raw, found, err := p.plat.KVGet(ctx, fmt.Sprintf("consent:%d", mailboxID))
+	if err != nil || !found {
+		return false, err
+	}
+	var rec consentRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return false, err
+	}
+	return rec.AllowCloud, nil
+}
+
+func (p *WASMPlugin) dailyQuotaKey(mailboxID int64) string {
+	day := time.Unix(p.plat.NowUnix(), 0).UTC().Format("2006-01-02")
+	return fmt.Sprintf("quota:%d:%s", mailboxID, day)
+}
+
+func (p *WASMPlugin) getDailyQuota(ctx context.Context, mailboxID int64) quotaRecord {
+	raw, found, err := p.plat.KVGet(ctx, p.dailyQuotaKey(mailboxID))
+	if err != nil || !found {
+		return quotaRecord{}
+	}
+	var q quotaRecord
+	_ = json.Unmarshal(raw, &q)
+	return q
+}
+
+func (p *WASMPlugin) incrementDailyQuota(ctx context.Context, mailboxID int64, tokens int) {
+	key := p.dailyQuotaKey(mailboxID)
+	q := p.getDailyQuota(ctx, mailboxID)
+	q.Calls++
+	if tokens > 0 {
+		q.Tokens += tokens
+	}
+	raw, _ := json.Marshal(q)
+	_ = p.plat.KVPut(ctx, key, raw, ttlQuotaSeconds)
+}
+
+func (p *WASMPlugin) buildCacheKey(mailboxID int64, provider, model string, in operationInput) string {
+	raw, _ := json.Marshal(struct {
+		Provider string
+		Model    string
+		Input    operationInput
+	}{provider, model, in})
+	sum := sha256.Sum256(raw)
+	return fmt.Sprintf("cache:%d:%s", mailboxID, hex.EncodeToString(sum[:16]))
+}
+
+func phishingKVKey(mailboxID int64, folder string, uidValidity, uid uint32) string {
+	sum := sha256.Sum256([]byte(folder))
+	return fmt.Sprintf("phishing:%d:%s:%d:%d", mailboxID, hex.EncodeToString(sum[:12]), uidValidity, uid)
+}
+
+func isOperationAllowed(cfg PluginConfig, op string) bool {
+	switch op {
+	case "summarize", "translate", "classify", "todos", "custom":
+		return cfg.EnableReadingAssist
+	case "draft_new", "draft_reply", "polish":
+		return cfg.EnableWritingAssist
+	case "phishing":
+		return cfg.EnablePhishingCheck
+	default:
+		return false
+	}
+}
+
+func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {
+	ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if ep == "" {
+		return errors.New("endpoint is required")
+	}
+	parsed, err := url.Parse(ep)
+	if err != nil || parsed.Hostname() == "" {
+		return errors.New("invalid endpoint URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && (!cfg.AllowPrivateEndpoint || scheme != "http") {
+		return errors.New("endpoint must use https")
+	}
+	if cfg.PersonalBYOKMode == "approved" {
+		for _, allowed := range cfg.ApprovedBYOKEndpoints {
+			if strings.TrimRight(strings.TrimSpace(allowed), "/") == ep {
+				return nil
+			}
+		}
+		return errors.New("endpoint is not in approved_byok_endpoints")
+	}
+	return nil
+}
+
+func isCloudEndpoint(provider, endpoint string) bool {
+	if strings.EqualFold(provider, ProviderOllama) {
+		return false
+	}
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return true
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" || host == "host.docker.internal" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
+		return false
+	}
+	return true
+}
+
+func mailboxIDFromHeader(headers map[string]string) (int64, bool) {
+	for k, v := range headers {
+		if strings.EqualFold(k, "X-Urmail-Mailbox-ID") {
+			id, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err == nil && id > 0 {
+				return id, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func decodeRequestJSON(bodyB64 string, dst any) error {
+	if bodyB64 == "" {
+		return errors.New("empty body")
+	}
+	raw, err := base64.StdEncoding.DecodeString(bodyB64)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst)
+}
+
+func mapProviderError(err error) PluginHTTPResponse {
+	switch {
+	case errors.Is(err, errProviderDisabled), errors.Is(err, errProviderUnauth):
+		return jsonError(403, "AI_DISABLED", err.Error())
+	case errors.Is(err, errProviderRateLimit):
+		return jsonError(429, "AI_RATE_LIMITED", err.Error())
+	case errors.Is(err, errInvalidRequest):
+		return jsonError(400, "INVALID_PARAMS", err.Error())
+	default:
+		return jsonError(502, "AI_PROVIDER_UNREACHABLE", err.Error())
+	}
+}
+
+func jsonResponse(status int, payload any) PluginHTTPResponse {
+	raw, _ := json.Marshal(payload)
+	return PluginHTTPResponse{
+		Status:  status,
+		Headers: map[string]string{"Content-Type": "application/json"},
+		BodyB64: base64.StdEncoding.EncodeToString(raw),
+	}
+}
+
+func jsonError(status int, code, message string) PluginHTTPResponse {
+	return jsonResponse(status, map[string]any{
+		"error": map[string]string{
+			"code":    code,
+			"message": message,
+		},
+	})
+}
