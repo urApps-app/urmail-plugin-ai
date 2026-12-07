@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "license": "AGPL-3.0",
@@ -30,7 +30,7 @@
   ],
   "scopes": [],
   "account_linking": false,
-  "delegated_scopes": [],
+  "delegated_scopes": ["mail:read"],
   "events": [],
   "routes": [],
   "allowed_hosts": [
@@ -47,8 +47,18 @@
   "hooks": [],
   "ui_slots": [
     {
+      "id": "ai_app",
+      "slot": "workspace.app@1",
+      "kind": "iframe_panel",
+      "label_key": "plugin.ai.slot.app",
+      "title_key": "plugin.ai.slot.app_title",
+      "icon": "sparkles",
+      "path": "ui/index.html?slot=app",
+      "sandbox": ["allow-scripts"]
+    },
+    {
       "id": "ai_message_toolbar",
-      "slot": "webmail.message.toolbar@1",
+      "slot": "workspace.mail.message.toolbar@1",
       "kind": "iframe_panel",
       "label_key": "plugin.ai.slot.message_toolbar",
       "title_key": "plugin.ai.slot.message_toolbar_title",
@@ -58,7 +68,7 @@
     },
     {
       "id": "ai_phishing_banner",
-      "slot": "webmail.message.banner@1",
+      "slot": "workspace.mail.message.banner@1",
       "kind": "iframe_panel",
       "label_key": "plugin.ai.slot.message_banner",
       "title_key": "plugin.ai.slot.message_banner_title",
@@ -68,7 +78,7 @@
     },
     {
       "id": "ai_compose_toolbar",
-      "slot": "webmail.compose.toolbar@1",
+      "slot": "workspace.mail.compose.toolbar@1",
       "kind": "iframe_panel",
       "label_key": "plugin.ai.slot.compose_toolbar",
       "title_key": "plugin.ai.slot.compose_toolbar_title",
@@ -78,7 +88,7 @@
     },
     {
       "id": "ai_settings_nav",
-      "slot": "webmail.settings.nav@1",
+      "slot": "workspace.settings.nav@1",
       "kind": "iframe_panel",
       "label_key": "plugin.ai.slot.settings_nav",
       "title_key": "plugin.ai.slot.settings_nav_title",
