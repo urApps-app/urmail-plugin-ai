@@ -111,14 +111,15 @@ func TestWASMCompileAndHostLoad(t *testing.T) {
 
 	kv := &testKVStore{}
 	rt, err := pluginhost.NewPluginRuntime(context.Background(), pluginhost.PluginSpec{
-		PluginID:      "urmail-ai",
-		Version:       m.Version,
-		Enabled:       true,
-		Contents:      contents,
-		ApprovedHosts: []string{"*"},
-		GatewayURL:    "http://gateway.local",
-		TokenProvider: pluginhost.StaticTokenProvider{AccessToken: "tok"},
-		KVStore:       kv,
+		PluginID:                 "urmail-ai",
+		Version:                  m.Version,
+		Enabled:                  true,
+		Contents:                 contents,
+		ApprovedHosts:            []string{"*"},
+		ApprovedHostCapabilities: []string{"core:api@1", "core:kv@1", "net:http@1"},
+		GatewayURL:               "http://gateway.local",
+		TokenProvider:            pluginhost.StaticTokenProvider{AccessToken: "tok"},
+		KVStore:                  kv,
 		SSRFGuard: &ssrf.Guard{
 			AllowHTTP: true,
 			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
@@ -174,5 +175,20 @@ func TestWASMCompileAndHostLoad(t *testing.T) {
 	decoded, _ := base64.StdEncoding.DecodeString(httpResp.BodyB64)
 	if !strings.Contains(string(decoded), `"plugin_enabled":true`) {
 		t.Fatalf("expected plugin_enabled:true, got %s", string(decoded))
+	}
+
+	// Verify capability-relative path /target works identically.
+	capIn, _ := json.Marshal(plugingo.HTTPRequest{
+		Method:  "GET",
+		Path:    "/target",
+		Headers: map[string]string{"X-Urmail-Mailbox-ID": "7"},
+	})
+	capRaw, err := rt.Call(context.Background(), "handle_http", capIn, 0)
+	if err != nil {
+		t.Fatalf("handle_http /target: %v", err)
+	}
+	var capResp plugingo.HTTPResponse
+	if err := json.Unmarshal(capRaw, &capResp); err != nil || capResp.Status != 200 {
+		t.Fatalf("unexpected handle_http /target response: %s err=%v", string(capRaw), err)
 	}
 }

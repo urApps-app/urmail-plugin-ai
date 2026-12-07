@@ -1,4 +1,6 @@
 {
+  "schema_version": 3,
+  "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
   "version": "1.0.0",
@@ -6,13 +8,28 @@
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "license": "AGPL-3.0",
   "min_host_version": "1.0.0",
+  "compatibility": {
+    "host_abi": "^2.0.0",
+    "host_api": "^1.0.0",
+    "urmail_version": ">=1.0.0 <2.0.0",
+    "tested_up_to": "1.0.0"
+  },
   "wasm": {
     "memory_max_mb": 64,
     "call_timeout_ms": 60000,
     "tick_timeout_ms": 10000,
     "max_instances": 8
   },
+  "host_capabilities": [
+    "core:api@1",
+    "core:kv@1",
+    "net:http@1"
+  ],
+  "provides": [
+    "ai.assistant@1"
+  ],
   "scopes": [],
+  "account_linking": false,
   "delegated_scopes": [],
   "events": [],
   "routes": [],
@@ -28,7 +45,48 @@
     }
   ],
   "hooks": [],
-  "ui_slots": [],
+  "ui_slots": [
+    {
+      "id": "ai_message_toolbar",
+      "slot": "webmail.message.toolbar@1",
+      "kind": "iframe_panel",
+      "label_key": "plugin.ai.slot.message_toolbar",
+      "title_key": "plugin.ai.slot.message_toolbar_title",
+      "icon": "sparkles",
+      "path": "ui/index.html?slot=message.toolbar",
+      "sandbox": ["allow-scripts"]
+    },
+    {
+      "id": "ai_phishing_banner",
+      "slot": "webmail.message.banner@1",
+      "kind": "iframe_panel",
+      "label_key": "plugin.ai.slot.message_banner",
+      "title_key": "plugin.ai.slot.message_banner_title",
+      "icon": "shield-alert",
+      "path": "ui/index.html?slot=message.banner",
+      "sandbox": ["allow-scripts"]
+    },
+    {
+      "id": "ai_compose_toolbar",
+      "slot": "webmail.compose.toolbar@1",
+      "kind": "iframe_panel",
+      "label_key": "plugin.ai.slot.compose_toolbar",
+      "title_key": "plugin.ai.slot.compose_toolbar_title",
+      "icon": "wand-2",
+      "path": "ui/index.html?slot=compose.toolbar",
+      "sandbox": ["allow-scripts"]
+    },
+    {
+      "id": "ai_settings_nav",
+      "slot": "webmail.settings.nav@1",
+      "kind": "iframe_panel",
+      "label_key": "plugin.ai.slot.settings_nav",
+      "title_key": "plugin.ai.slot.settings_nav_title",
+      "icon": "sparkles",
+      "path": "ui/index.html?slot=settings.nav",
+      "sandbox": ["allow-scripts"]
+    }
+  ],
   "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "AI Mail Assistant Configuration",

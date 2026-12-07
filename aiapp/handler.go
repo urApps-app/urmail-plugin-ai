@@ -184,26 +184,43 @@ func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) Action
 
 // HandleHTTP dispatches internal HTTP calls from core proxy / gateway.
 func (p *WASMPlugin) HandleHTTP(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	route := normalizeAIRoutePath(req.Path)
 	switch {
-	case req.Method == http.MethodGet && req.Path == "/v1/mailbox/target":
+	case req.Method == http.MethodGet && route == "/target":
 		return p.handleMailboxTarget(ctx, req)
-	case req.Method == http.MethodGet && req.Path == "/v1/mailbox/settings":
+	case req.Method == http.MethodGet && route == "/settings":
 		return p.handleGetMailboxSettings(ctx, req)
-	case req.Method == http.MethodPut && req.Path == "/v1/mailbox/settings":
+	case req.Method == http.MethodPut && route == "/settings":
 		return p.handlePutMailboxSettings(ctx, req)
-	case req.Method == http.MethodPost && req.Path == "/v1/mailbox/consent":
+	case req.Method == http.MethodPost && route == "/consent":
 		return p.handleMailboxConsent(ctx, req)
-	case req.Method == http.MethodPost && req.Path == "/v1/mailbox/models":
+	case req.Method == http.MethodPost && route == "/models":
 		return p.handleMailboxModels(ctx, req)
-	case req.Method == http.MethodPost && req.Path == "/v1/mailbox/assist":
+	case req.Method == http.MethodPost && route == "/assist":
 		return p.handleMailboxAssist(ctx, req)
-	case req.Method == http.MethodGet && req.Path == "/v1/mailbox/phishing":
+	case req.Method == http.MethodGet && route == "/phishing":
 		return p.handleGetPhishing(ctx, req)
-	case req.Method == http.MethodPost && req.Path == "/v1/plugin/summarize":
+	case req.Method == http.MethodPost && route == "/summarize":
 		return p.handlePluginSummarize(ctx, req)
 	default:
 		return jsonError(404, "NOT_FOUND", "route not found")
 	}
+}
+
+func normalizeAIRoutePath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	for _, prefix := range []string{"/v1/mailbox", "/v1/plugin", "/v1/ai", "/ai"} {
+		if p == prefix {
+			return "/"
+		}
+		if strings.HasPrefix(p, prefix+"/") {
+			return strings.TrimPrefix(p, prefix)
+		}
+	}
+	return p
 }
 
 func (p *WASMPlugin) handleMailboxTarget(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {

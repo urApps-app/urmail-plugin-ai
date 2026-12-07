@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Mail Assistant</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --fg: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --card: #f9fafb;
+      --accent: #2563eb;
+      --accent-fg: #ffffff;
+      --danger: #dc2626;
+      --warn-bg: #fef3c7;
+      --warn-fg: #92400e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --fg: #f8fafc;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --card: #1e293b;
+        --accent: #3b82f6;
+        --warn-bg: #451a03;
+        --warn-fg: #fde68a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--fg);
+      font-size: 13px;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-fg);
+      border-color: var(--accent);
+    }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .status { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .status.error { color: var(--danger); }
+    .output {
+      white-space: pre-wrap;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    .banner {
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="assist-panel" class="card hidden">
+      <h2 id="panel-title">AI Mail Assistant</h2>
+      <div id="banner-box" class="banner hidden"></div>
+      <div id="assist-actions" class="row">
+        <button id="btn-summarize" class="primary" type="button">Summarize</button>
+        <button id="btn-reply" type="button">Draft Reply</button>
+        <button id="btn-phishing" type="button">Phishing Check</button>
+      </div>
+      <div id="compose-box" class="hidden" style="margin-top:10px;">
+        <label for="prompt-input">Instruction</label>
+        <textarea id="prompt-input" rows="3" placeholder="Write a polite follow-up..."></textarea>
+        <div class="row">
+          <button id="btn-generate" class="primary" type="button">Generate</button>
+          <button id="btn-insert" type="button" class="hidden">Insert into Composer</button>
+        </div>
+      </div>
+      <div id="assist-output" class="output hidden"></div>
+      <div id="assist-status" class="status"></div>
+    </div>
+
+    <div id="settings-panel" class="card hidden">
+      <h2>AI Assistant &amp; BYOK Settings</h2>
+      <div id="target-summary" class="status" style="margin-bottom:10px;"></div>
+      <label><input id="cfg-use-custom" type="checkbox" style="width:auto;margin-right:6px;" /> Use custom personal API key (BYOK)</label>
+      <label for="cfg-provider">Provider</label>
+      <select id="cfg-provider">
+        <option value="openai">OpenAI / Compatible</option>
+        <option value="anthropic">Anthropic</option>
+        <option value="azure">Azure OpenAI</option>
+        <option value="ollama">Ollama</option>
+      </select>
+      <label for="cfg-endpoint">Endpoint</label>
+      <input id="cfg-endpoint" type="url" placeholder="https://api.openai.com/v1" />
+      <label for="cfg-model">Model</label>
+      <input id="cfg-model" type="text" placeholder="gpt-4o-mini" />
+      <label for="cfg-apikey">API Key (leave blank to keep existing)</label>
+      <input id="cfg-apikey" type="password" placeholder="sk-..." />
+      <div class="row">
+        <button id="btn-save-settings" class="primary" type="button">Save Settings</button>
+        <button id="btn-consent-cloud" type="button">Allow Cloud AI</button>
+      </div>
+      <div id="settings-status" class="status"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const slot = params.get("slot") || "settings.nav";
+      const CAP = "ai.assistant@1";
+      let seq = 0;
+      const pending = new Map();
+      let hostContext = {};
+      let lastGenerated = "";
+
+      function notifyResize() {
+        window.parent.postMessage({
+          type: "urmail:resize",
+          height: document.documentElement.scrollHeight
+        }, "*");
+      }
+
+      function rpc(method, path, body) {
+        const id = "rpc-" + (++seq);
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          window.parent.postMessage({
+            type: "urmail:rpc",
+            id: id,
+            capability: CAP,
+            method: method,
+            path: path,
+            body: body
+          }, "*");
+          setTimeout(() => {
+            if (pending.has(id)) {
+              pending.delete(id);
+              reject(new Error("RPC timeout"));
+            }
+          }, 30000);
+        });
+      }
+
+      window.addEventListener("message", (event) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "urmail:init") {
+          hostContext = msg.context || {};
+          onInit();
+          return;
+        }
+        if (msg.type === "urmail:rpc_result" && msg.id && pending.has(msg.id)) {
+          const entry = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) {
+            entry.reject(new Error(msg.error));
+          } else if (msg.status && msg.status >= 400) {
+            entry.reject(new Error((msg.data && msg.data.error) || ("HTTP " + msg.status)));
+          } else {
+            entry.resolve(msg.data);
+          }
+        }
+      });
+
+      function setStatus(el, text, isErr) {
+        el.textContent = text || "";
+        el.className = isErr ? "status error" : "status";
+        notifyResize();
+      }
+
+      function showOutput(text) {
+        const out = document.getElementById("assist-output");
+        out.textContent = text;
+        out.classList.remove("hidden");
+        notifyResize();
+      }
+
+      async function runAssist(mode) {
+        const statusEl = document.getElementById("assist-status");
+        setStatus(statusEl, "Running...", false);
+        try {
+          const payload = {
+            mode: mode,
+            subject: hostContext.subject || "",
+            body: hostContext.body || "",
+            from: hostContext.from || "",
+            prompt: document.getElementById("prompt-input").value || ""
+          };
+          const res = await rpc("POST", "/assist", payload);
+          const text = res.content || res.summary || JSON.stringify(res, null, 2);
+          lastGenerated = text;
+          showOutput(text);
+          if (slot === "compose.toolbar" && text) {
+            document.getElementById("btn-insert").classList.remove("hidden");
+          }
+          setStatus(statusEl, "Done", false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      }
+
+      async function loadSettings() {
+        const summaryEl = document.getElementById("target-summary");
+        const statusEl = document.getElementById("settings-status");
+        try {
+          const [target, settings] = await Promise.all([
+            rpc("GET", "/target"),
+            rpc("GET", "/settings")
+          ]);
+          summaryEl.textContent = "Active: " + (target.provider || "-") + " / " + (target.model || "-");
+          document.getElementById("cfg-use-custom").checked = Boolean(settings.use_custom);
+          if (settings.provider) document.getElementById("cfg-provider").value = settings.provider;
+          document.getElementById("cfg-endpoint").value = settings.endpoint || "";
+          document.getElementById("cfg-model").value = settings.model || "";
+          setStatus(statusEl, "", false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+        notifyResize();
+      }
+
+      function onInit() {
+        if (slot === "settings.nav") {
+          document.getElementById("settings-panel").classList.remove("hidden");
+          loadSettings();
+        } else {
+          document.getElementById("assist-panel").classList.remove("hidden");
+          if (slot === "compose.toolbar") {
+            document.getElementById("assist-actions").classList.add("hidden");
+            document.getElementById("compose-box").classList.remove("hidden");
+          } else if (slot === "message.banner") {
+            document.getElementById("assist-actions").classList.add("hidden");
+            const banner = document.getElementById("banner-box");
+            banner.classList.remove("hidden");
+            banner.textContent = "Checking message safety...";
+            if (hostContext.message_id) {
+              rpc("GET", "/phishing?message_id=" + encodeURIComponent(hostContext.message_id))
+                .then((res) => {
+                  banner.textContent = res.verdict
+                    ? ("Phishing verdict: " + res.verdict + (res.reason ? " - " + res.reason : ""))
+                    : "No phishing risk detected.";
+                  notifyResize();
+                })
+                .catch((err) => {
+                  banner.textContent = err.message;
+                  notifyResize();
+                });
+            }
+          }
+        }
+        notifyResize();
+      }
+
+      document.getElementById("btn-summarize").addEventListener("click", () => runAssist("summarize"));
+      document.getElementById("btn-reply").addEventListener("click", () => runAssist("reply"));
+      document.getElementById("btn-phishing").addEventListener("click", () => runAssist("phishing"));
+      document.getElementById("btn-generate").addEventListener("click", () => runAssist("compose"));
+      document.getElementById("btn-insert").addEventListener("click", () => {
+        window.parent.postMessage({ type: "urmail:insert_text", text: lastGenerated }, "*");
+      });
+      document.getElementById("btn-save-settings").addEventListener("click", async () => {
+        const statusEl = document.getElementById("settings-status");
+        setStatus(statusEl, "Saving...", false);
+        try {
+          await rpc("PUT", "/settings", {
+            use_custom: document.getElementById("cfg-use-custom").checked,
+            provider: document.getElementById("cfg-provider").value,
+            endpoint: document.getElementById("cfg-endpoint").value.trim(),
+            model: document.getElementById("cfg-model").value.trim(),
+            api_key: document.getElementById("cfg-apikey").value.trim()
+          });
+          document.getElementById("cfg-apikey").value = "";
+          setStatus(statusEl, "Settings saved.", false);
+          loadSettings();
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+      document.getElementById("btn-consent-cloud").addEventListener("click", async () => {
+        const statusEl = document.getElementById("settings-status");
+        try {
+          await rpc("POST", "/consent", { allow_cloud: true });
+          setStatus(statusEl, "Cloud AI consent recorded.", false);
+        } catch (err) {
+          setStatus(statusEl, err.message, true);
+        }
+      });
+
+      window.parent.postMessage({ type: "urmail:ready", slot: slot }, "*");
+      notifyResize();
+    })();
+  </script>
+</body>
+</html>
