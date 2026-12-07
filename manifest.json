@@ -13,10 +13,7 @@
     "max_instances": 8
   },
   "scopes": [],
-  "delegated_scopes": [
-    "mail:read",
-    "ai:summarize"
-  ],
+  "delegated_scopes": [],
   "events": [],
   "routes": [],
   "allowed_hosts": [
@@ -34,63 +31,90 @@
   "ui_slots": [],
   "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "AI Mail Assistant Configuration",
     "type": "object",
     "additionalProperties": false,
     "properties": {
       "provider": {
         "type": "string",
+        "title": "AI Provider",
+        "description": "Default platform-wide AI provider.",
         "enum": ["openai", "anthropic", "azure", "ollama"],
         "default": "openai"
       },
       "endpoint": {
         "type": "string",
+        "title": "API Endpoint",
+        "description": "Base URL of the AI provider API.",
         "default": "https://api.openai.com/v1"
       },
       "api_key": {
         "type": "string",
+        "title": "API Key",
+        "description": "Secret API key for authenticating with the provider.",
         "format": "password"
       },
       "model": {
         "type": "string",
+        "title": "Default Model",
+        "description": "Model identifier used for AI assistance.",
         "default": "gpt-4o-mini"
       },
       "allow_private_endpoint": {
         "type": "boolean",
+        "title": "Allow Private Endpoints",
+        "description": "Permit outbound requests to private or loopback network endpoints.",
         "default": false
       },
       "allowed_private_endpoints": {
         "type": "array",
+        "title": "Allowed Private Endpoints",
+        "description": "Explicitly allowlisted private endpoint URLs (e.g. local Ollama).",
         "items": { "type": "string" },
         "default": []
       },
       "enable_reading_assist": {
         "type": "boolean",
+        "title": "Enable Reading Assist",
+        "description": "Allow AI email summarization and reading insights in Webmail.",
         "default": true
       },
       "enable_writing_assist": {
         "type": "boolean",
+        "title": "Enable Writing Assist",
+        "description": "Allow AI drafting, rewriting, and reply suggestions in Webmail.",
         "default": true
       },
       "enable_phishing_check": {
         "type": "boolean",
+        "title": "Enable Phishing Check",
+        "description": "Allow AI-powered phishing and safety analysis on incoming emails.",
         "default": true
       },
       "personal_byok_mode": {
         "type": "string",
+        "title": "Personal BYOK Mode",
+        "description": "Controls whether mailbox users can configure their own AI API keys.",
         "enum": ["disabled", "approved", "public"],
         "default": "public"
       },
       "approved_byok_endpoints": {
         "type": "array",
+        "title": "Approved BYOK Endpoints",
+        "description": "Allowlisted endpoints when Personal BYOK Mode is set to approved.",
         "items": { "type": "string" },
         "default": []
       },
       "daily_call_limit_per_mailbox": {
         "type": "integer",
+        "title": "Daily Call Limit per Mailbox",
+        "description": "Maximum number of AI calls allowed per mailbox per day.",
         "default": 200
       },
       "daily_token_limit_per_mailbox": {
         "type": "integer",
+        "title": "Daily Token Limit per Mailbox",
+        "description": "Maximum number of AI tokens allowed per mailbox per day.",
         "default": 500000
       }
     }
