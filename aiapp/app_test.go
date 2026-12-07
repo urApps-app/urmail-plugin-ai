@@ -273,3 +273,75 @@ func TestOllamaAndAnthropicProvidersAndActionTest(t *testing.T) {
 		t.Fatalf("anthropic polish failed: %d", polResp.Status)
 	}
 }
+
+func TestPluginSummarizeRequiresMailboxHeaderAndIgnoresBodyMailboxID(t *testing.T) {
+	cfg := defaultPluginConfig()
+	cfg.Provider = ProviderOpenAI
+	cfg.Endpoint = "https://api.openai.com/v1"
+	cfg.Model = "gpt-4o-mini"
+	cfg.APIKey = "sk-test"
+	cfg.DailyCallLimitPerMailbox = 1
+
+	plat := newFakePlatform(cfg)
+	plat.httpFn = func(req HostHTTPRequest) (HostHTTPResponse, error) {
+		body := `{"choices":[{"message":{"content":"{\"bullets\":[\"Summary\"],\"todos\":[],\"key_dates\":[],\"language\":\"en\"}"}}],"usage":{"total_tokens":50}}`
+		return HostHTTPResponse{Status: 200, BodyB64: base64.StdEncoding.EncodeToString([]byte(body))}, nil
+	}
+	app, _ := NewWASMPlugin(plat)
+
+	// 1. Missing X-Urmail-Mailbox-ID must be rejected even if body.mailbox_id is provided.
+	rNoHdr := app.HandleHTTP(context.Background(), makeHTTPReq("POST", "/summarize", "", 0, map[string]any{
+		"mailbox_id": 999,
+		"subject":    "Test",
+		"body":       "Hello world",
+	}))
+	if rNoHdr.Status != 401 {
+		t.Fatalf("expected 401 when X-Urmail-Mailbox-ID missing, got %d", rNoHdr.Status)
+	}
+
+	// 2. Cloud endpoint requires consent for header mailbox (42), ignoring spoofed body.mailbox_id (999).
+	rNoConsent := app.HandleHTTP(context.Background(), makeHTTPReq("POST", "/summarize", "", 42, map[string]any{
+		"mailbox_id": 999,
+		"subject":    "Test",
+		"body":       "Hello world",
+	}))
+	if rNoConsent.Status != 403 {
+		t.Fatalf("expected 403 cloud consent required, got %d", rNoConsent.Status)
+	}
+
+	// Grant consent for mailbox 42.
+	rConsent := app.HandleHTTP(context.Background(), makeHTTPReq("POST", "/v1/mailbox/consent", "", 42, map[string]any{
+		"allow_cloud": true,
+	}))
+	if rConsent.Status != 200 {
+		t.Fatalf("consent failed: %d", rConsent.Status)
+	}
+
+	// 3. First summarize succeeds and charges quota to mailbox 42 (not 999).
+	rOK := app.HandleHTTP(context.Background(), makeHTTPReq("POST", "/summarize", "", 42, map[string]any{
+		"mailbox_id": 999,
+		"subject":    "Test",
+		"body":       "Hello world",
+	}))
+	if rOK.Status != 200 {
+		t.Fatalf("expected 200 summarize, got %d", rOK.Status)
+	}
+
+	// Spoofed mailbox 999 must have 0 quota usage, while mailbox 42 has 1 and is now at limit.
+	if q999 := app.getDailyQuota(context.Background(), 999); q999.Calls != 0 {
+		t.Fatalf("expected mailbox 999 quota 0, got %d", q999.Calls)
+	}
+	if q42 := app.getDailyQuota(context.Background(), 42); q42.Calls != 1 {
+		t.Fatalf("expected mailbox 42 quota 1, got %d", q42.Calls)
+	}
+
+	// 4. Second summarize for mailbox 42 is blocked by daily quota even with spoofed body.mailbox_id=999.
+	rQuota := app.HandleHTTP(context.Background(), makeHTTPReq("POST", "/summarize", "", 42, map[string]any{
+		"mailbox_id": 999,
+		"subject":    "Test 2",
+		"body":       "Another message",
+	}))
+	if rQuota.Status != 429 {
+		t.Fatalf("expected 429 daily quota exceeded, got %d", rQuota.Status)
+	}
+}

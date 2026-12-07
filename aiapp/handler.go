@@ -602,6 +602,10 @@ func (p *WASMPlugin) handleGetPhishing(ctx context.Context, req PluginHTTPReques
 }
 
 func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok || mailboxID <= 0 {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
 	cfg, err := p.loadConfig(ctx)
 	if err != nil {
 		return jsonError(503, "AI_UNAVAILABLE", err.Error())
@@ -610,22 +614,31 @@ func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRe
 		return jsonError(403, "AI_DISABLED", "reading assist is disabled")
 	}
 	var body struct {
-		MailboxID int64  `json:"mailbox_id"`
-		Subject   string `json:"subject"`
-		From      string `json:"from"`
-		Body      string `json:"body"`
-		Language  string `json:"language"`
-		MaxWords  int    `json:"max_words"`
+		Subject  string `json:"subject"`
+		From     string `json:"from"`
+		Body     string `json:"body"`
+		Language string `json:"language"`
+		MaxWords int    `json:"max_words"`
 	}
 	if err := decodeRequestJSON(req.BodyB64, &body); err != nil {
 		return jsonError(400, "INVALID_PARAMS", "invalid json")
 	}
-	if body.MailboxID > 0 {
-		quota := p.getDailyQuota(ctx, body.MailboxID)
-		if (cfg.DailyCallLimitPerMailbox > 0 && quota.Calls >= cfg.DailyCallLimitPerMailbox) ||
-			(cfg.DailyTokenLimitPerMailbox > 0 && quota.Tokens >= cfg.DailyTokenLimitPerMailbox) {
-			return jsonError(429, "AI_QUOTA_EXCEEDED", "daily AI quota exceeded")
+	pCfg := providerConfig{
+		Kind:     cfg.Provider,
+		Endpoint: cfg.Endpoint,
+		Model:    cfg.Model,
+		APIKey:   cfg.APIKey,
+	}
+	if isCloudEndpoint(pCfg.Kind, pCfg.Endpoint) {
+		consented, _ := p.hasCloudConsent(ctx, mailboxID)
+		if !consented {
+			return jsonError(403, "AI_CLOUD_CONSENT_REQUIRED", "cloud AI consent required")
 		}
+	}
+	quota := p.getDailyQuota(ctx, mailboxID)
+	if (cfg.DailyCallLimitPerMailbox > 0 && quota.Calls >= cfg.DailyCallLimitPerMailbox) ||
+		(cfg.DailyTokenLimitPerMailbox > 0 && quota.Tokens >= cfg.DailyTokenLimitPerMailbox) {
+		return jsonError(429, "AI_QUOTA_EXCEEDED", "daily AI quota exceeded")
 	}
 
 	opIn := operationInput{
@@ -639,12 +652,6 @@ func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRe
 	if err != nil {
 		return jsonError(400, "INVALID_PARAMS", err.Error())
 	}
-	pCfg := providerConfig{
-		Kind:     cfg.Provider,
-		Endpoint: cfg.Endpoint,
-		Model:    cfg.Model,
-		APIKey:   cfg.APIKey,
-	}
 	compResp, err := completeWithProvider(ctx, p.plat, pCfg, compReq)
 	if err != nil {
 		return mapProviderError(err)
@@ -653,9 +660,7 @@ func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRe
 	if err != nil {
 		return jsonError(502, "AI_UNAVAILABLE", "model returned invalid schema")
 	}
-	if body.MailboxID > 0 {
-		p.incrementDailyQuota(ctx, body.MailboxID, compResp.TotalTokens)
-	}
+	p.incrementDailyQuota(ctx, mailboxID, compResp.TotalTokens)
 	var sumObj struct {
 		Bullets  []string `json:"bullets"`
 		Language string   `json:"language"`
