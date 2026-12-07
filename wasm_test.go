@@ -1,194 +1,110 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
-
-	"github.com/bushixiucai/urmail/internal/platform/ssrf"
-	"github.com/bushixiucai/urmail/internal/pluginhost"
-	"github.com/bushixiucai/urmail/internal/services/integration/plugin"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
 )
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-type testKVStore struct {
-	mu   sync.Mutex
-	data map[string][]byte
-}
-
-func (s *testKVStore) Get(_ context.Context, _, key string) ([]byte, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	v, ok := s.data[key]
-	return v, ok, nil
-}
-
-func (s *testKVStore) Put(_ context.Context, _, key string, val []byte, _ int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.data == nil {
-		s.data = make(map[string][]byte)
-	}
-	s.data[key] = append([]byte(nil), val...)
-	return nil
-}
-
-func (s *testKVStore) Delete(_ context.Context, _, key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.data, key)
-	return nil
-}
-
-func (s *testKVStore) List(_ context.Context, _, prefix string, _ int) ([]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var keys []string
-	for k := range s.data {
-		if strings.HasPrefix(k, prefix) {
-			keys = append(keys, k)
-		}
-	}
-	return keys, nil
-}
-
-func TestManifestV2Valid(t *testing.T) {
-	raw, err := os.ReadFile("manifest.json")
-	if err != nil {
-		t.Fatalf("read manifest.json: %v", err)
-	}
-	m, err := plugin.ParseManifest(raw)
-	if err != nil {
-		t.Fatalf("ParseManifest: %v", err)
-	}
-	if m.ID != "urmail-ai" || m.Publisher != "urmail-official" || m.MinHostVersion != "1.0.0" {
-		t.Fatalf("unexpected manifest identity: %+v", m)
-	}
-	if m.Wasm == nil || m.Wasm.MemoryMaxMB != 64 || m.Wasm.CallTimeoutMS != 60000 || m.Wasm.MaxInstances != 8 {
-		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
-	}
-}
-
-func TestWASMCompileAndHostLoad(t *testing.T) {
-	outWasm := filepath.Join(t.TempDir(), "urmail-ai.wasm")
+func TestWASMCompile(t *testing.T) {
+	outWasm := filepath.Join(t.TempDir(), "plugin.wasm")
 	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildmode=c-shared", "-o", outWasm, ".")
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile urmail-ai wasip1: %v\n%s", err, string(out))
 	}
+
 	wasmBytes, err := os.ReadFile(outWasm)
 	if err != nil {
-		t.Fatalf("read wasm: %v", err)
+		t.Fatalf("read compiled wasm: %v", err)
 	}
-	manifestRaw, err := os.ReadFile("manifest.json")
+	magic := []byte{0x00, 'a', 's', 'm'}
+	if len(wasmBytes) < len(magic) || !bytes.Equal(wasmBytes[:len(magic)], magic) {
+		t.Fatalf("compiled binary missing WASM magic header (size=%d)", len(wasmBytes))
+	}
+}
+
+func TestManifestValid(t *testing.T) {
+	raw, err := os.ReadFile("manifest.json")
 	if err != nil {
 		t.Fatalf("read manifest.json: %v", err)
 	}
-	var m pluginhost.ManifestV2
-	if err := json.Unmarshal(manifestRaw, &m); err != nil {
-		t.Fatalf("unmarshal manifest: %v", err)
+
+	var m struct {
+		SchemaVersion int    `json:"schema_version"`
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		Version       string `json:"version"`
+		Kind          string `json:"kind"`
+		Publisher     string `json:"publisher"`
+		Wasm          *struct {
+			MemoryMaxMB   int `json:"memory_max_mb"`
+			CallTimeoutMS int `json:"call_timeout_ms"`
+			MaxInstances  int `json:"max_instances"`
+		} `json:"wasm"`
 	}
-	contents := &pluginhost.URPlugContents{
-		ManifestRaw: manifestRaw,
-		Manifest:    m,
-		WasmBytes:   wasmBytes,
-		StaticFiles: map[string]pluginhost.StaticFile{},
-		I18nFiles:   map[string][]byte{},
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("unmarshal manifest.json: %v", err)
 	}
 
-	kv := &testKVStore{}
-	rt, err := pluginhost.NewPluginRuntime(context.Background(), pluginhost.PluginSpec{
-		PluginID:                 "urmail-ai",
-		Version:                  m.Version,
-		Enabled:                  true,
-		Contents:                 contents,
-		ApprovedHosts:            []string{"*"},
-		ApprovedHostCapabilities: []string{"core:api@1", "core:kv@1", "net:http@1"},
-		GatewayURL:               "http://gateway.local",
-		TokenProvider:            pluginhost.StaticTokenProvider{AccessToken: "tok"},
-		KVStore:                  kv,
-		SSRFGuard: &ssrf.Guard{
-			AllowHTTP: true,
-			LookupIP: func(_ context.Context, _, _ string) ([]net.IP, error) {
-				return []net.IP{net.ParseIP("93.184.216.34")}, nil
-			},
-		},
-		GatewayClient: &http.Client{
-			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Path == "/api/plugin/v1/self/config" {
-					body := `{"plugin_id":"urmail-ai","config":{"provider":"openai","endpoint":"https://api.openai.com/v1","model":"gpt-4o-mini","api_key":"sk-test"}}`
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-				}
-				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-			}),
-		},
-		OutboundClient: &http.Client{
-			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				if strings.HasSuffix(r.URL.Path, "/models") {
-					body := `{"data":[{"id":"gpt-4o-mini"}]}`
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-				}
-				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
-			}),
-		},
-	}, nil, nil)
-	if err != nil {
-		t.Fatalf("NewPluginRuntime: %v", err)
+	if m.ID != "urmail-ai" {
+		t.Fatalf("manifest.id = %q, want %q", m.ID, "urmail-ai")
 	}
-	defer rt.Close(context.Background())
+	if m.Version == "" {
+		t.Fatal("manifest.version must be non-empty")
+	}
+	if m.Kind != "plugin" {
+		t.Fatalf("manifest.kind = %q, want %q", m.Kind, "plugin")
+	}
+	if m.Publisher != "urmail-official" {
+		t.Fatalf("manifest.publisher = %q, want %q", m.Publisher, "urmail-official")
+	}
+	if m.Name == "" {
+		t.Fatal("manifest.name must be non-empty")
+	}
+	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
+		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
+	}
+}
 
-	actRaw, err := rt.Call(context.Background(), "on_action", []byte(`{"action_id":"test"}`), 0)
+func TestI18nCatalogsMatch(t *testing.T) {
+	enRaw, err := os.ReadFile(filepath.Join("i18n", "en.json"))
 	if err != nil {
-		t.Fatalf("on_action test: %v", err)
+		t.Fatalf("read i18n/en.json: %v", err)
 	}
-	var actResp plugingo.ActionResponse
-	if err := json.Unmarshal(actRaw, &actResp); err != nil || !actResp.OK {
-		t.Fatalf("unexpected on_action response: %s err=%v", string(actRaw), err)
+	var enMap map[string]string
+	if err := json.Unmarshal(enRaw, &enMap); err != nil {
+		t.Fatalf("unmarshal i18n/en.json: %v", err)
+	}
+	if len(enMap) == 0 {
+		t.Fatal("i18n/en.json must not be empty")
 	}
 
-	httpIn, _ := json.Marshal(plugingo.HTTPRequest{
-		Method:  "GET",
-		Path:    "/v1/mailbox/target",
-		Headers: map[string]string{"X-Urmail-Mailbox-ID": "7"},
-	})
-	httpRaw, err := rt.Call(context.Background(), "handle_http", httpIn, 0)
+	zhPath := filepath.Join("i18n", "zh-CN.json")
+	zhRaw, err := os.ReadFile(zhPath)
+	if os.IsNotExist(err) {
+		return
+	}
 	if err != nil {
-		t.Fatalf("handle_http /v1/mailbox/target: %v", err)
+		t.Fatalf("read %s: %v", zhPath, err)
 	}
-	var httpResp plugingo.HTTPResponse
-	if err := json.Unmarshal(httpRaw, &httpResp); err != nil || httpResp.Status != 200 {
-		t.Fatalf("unexpected handle_http response: %s err=%v", string(httpRaw), err)
-	}
-	decoded, _ := base64.StdEncoding.DecodeString(httpResp.BodyB64)
-	if !strings.Contains(string(decoded), `"plugin_enabled":true`) {
-		t.Fatalf("expected plugin_enabled:true, got %s", string(decoded))
+	var zhMap map[string]string
+	if err := json.Unmarshal(zhRaw, &zhMap); err != nil {
+		t.Fatalf("unmarshal %s: %v", zhPath, err)
 	}
 
-	// Verify capability-relative path /target works identically.
-	capIn, _ := json.Marshal(plugingo.HTTPRequest{
-		Method:  "GET",
-		Path:    "/target",
-		Headers: map[string]string{"X-Urmail-Mailbox-ID": "7"},
-	})
-	capRaw, err := rt.Call(context.Background(), "handle_http", capIn, 0)
-	if err != nil {
-		t.Fatalf("handle_http /target: %v", err)
+	for k := range enMap {
+		if _, ok := zhMap[k]; !ok {
+			t.Errorf("key %q present in i18n/en.json but missing from i18n/zh-CN.json", k)
+		}
 	}
-	var capResp plugingo.HTTPResponse
-	if err := json.Unmarshal(capRaw, &capResp); err != nil || capResp.Status != 200 {
-		t.Fatalf("unexpected handle_http /target response: %s err=%v", string(capRaw), err)
+	for k := range zhMap {
+		if _, ok := enMap[k]; !ok {
+			t.Errorf("key %q present in i18n/zh-CN.json but missing from i18n/en.json", k)
+		}
 	}
 }

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/bushixiucai/urmail/plugins/urmail-ai/aiapp"
-	plugingo "github.com/bushixiucai/urmail/sdk/plugin-go"
+	"github.com/urApps-app/urmail-plugin-ai/aiapp"
+	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
 type sdkPlatform struct{}
