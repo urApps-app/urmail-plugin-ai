@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -391,5 +392,94 @@ func TestUserConfigSecretKVAndLegacyFallback(t *testing.T) {
 	gotNew, found, err := app.getUserConfig(ctx, 42)
 	if err != nil || !found || gotNew.APIKey != "sk-new-secret-456" {
 		t.Fatalf("expected secret:user_cfg:42 to return new APIKey, got found=%v err=%v cfg=%+v", found, err, gotNew)
+	}
+}
+
+func TestWidgetConfigAndVisibility(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(PluginConfig{
+		Provider:                 ProviderOpenAI,
+		Endpoint:                 "https://api.openai.com/v1",
+		Model:                    "gpt-4o-mini",
+		EnableReadingAssist:      true,
+		EnableWritingAssist:      true,
+		EnablePhishingCheck:      true,
+		PersonalBYOKMode:         "public",
+		DailyCallLimitPerMailbox: 200,
+	})
+	app, err := NewWASMPlugin(plat)
+	if err != nil {
+		t.Fatalf("NewWASMPlugin: %v", err)
+	}
+
+	// Default widget request: visible=true, show_quick_prompts=true.
+	r1 := app.HandleHTTP(ctx, makeHTTPReq("GET", "/widget", "", 42, nil))
+	if r1.Status != 200 {
+		t.Fatalf("GET /widget status = %d", r1.Status)
+	}
+	var w1 struct {
+		Visible          bool   `json:"visible"`
+		ShowQuickPrompts bool   `json:"show_quick_prompts"`
+		Badge            string `json:"badge"`
+	}
+	raw1, _ := base64.StdEncoding.DecodeString(r1.BodyB64)
+	if err := json.Unmarshal(raw1, &w1); err != nil {
+		t.Fatalf("unmarshal widget response: %v", err)
+	}
+	if !w1.Visible || !w1.ShowQuickPrompts || w1.Badge != "Ready" {
+		t.Fatalf("unexpected default widget response: %+v", w1)
+	}
+
+	// With ?config={"show_quick_prompts":false}.
+	q := "config=" + url.QueryEscape(`{"show_quick_prompts":false}`)
+	r2 := app.HandleHTTP(ctx, makeHTTPReq("GET", "/widget", q, 42, nil))
+	if r2.Status != 200 {
+		t.Fatalf("GET /widget?config=... status = %d", r2.Status)
+	}
+	var w2 struct {
+		Visible          bool `json:"visible"`
+		ShowQuickPrompts bool `json:"show_quick_prompts"`
+	}
+	raw2, _ := base64.StdEncoding.DecodeString(r2.BodyB64)
+	if err := json.Unmarshal(raw2, &w2); err != nil {
+		t.Fatalf("unmarshal widget response 2: %v", err)
+	}
+	if !w2.Visible || w2.ShowQuickPrompts {
+		t.Fatalf("expected visible=true, show_quick_prompts=false, got %+v", w2)
+	}
+
+	// Invalid ?config= returns 400.
+	rBad := app.HandleHTTP(ctx, makeHTTPReq("GET", "/widget", "config=not-json", 42, nil))
+	if rBad.Status != 400 {
+		t.Fatalf("expected 400 for invalid widget config, got %d", rBad.Status)
+	}
+
+	// When all AI assist features are disabled, visible becomes false.
+	rawDisabled, _ := json.Marshal(PluginConfig{
+		Provider:            ProviderOpenAI,
+		Endpoint:            "https://api.openai.com/v1",
+		Model:               "gpt-4o-mini",
+		EnableReadingAssist: false,
+		EnableWritingAssist: false,
+		EnablePhishingCheck: false,
+		PersonalBYOKMode:    "public",
+	})
+	plat.cfgJSON = rawDisabled
+	app.OnDeactivate(ctx)
+	app.OnActivate(ctx)
+
+	rHidden := app.HandleHTTP(ctx, makeHTTPReq("GET", "/widget", "", 42, nil))
+	if rHidden.Status != 200 {
+		t.Fatalf("GET /widget disabled status = %d", rHidden.Status)
+	}
+	var wHidden struct {
+		Visible bool `json:"visible"`
+	}
+	rawH, _ := base64.StdEncoding.DecodeString(rHidden.BodyB64)
+	if err := json.Unmarshal(rawH, &wHidden); err != nil {
+		t.Fatalf("unmarshal widget hidden response: %v", err)
+	}
+	if wHidden.Visible {
+		t.Fatal("expected visible=false when all AI assist features are disabled")
 	}
 }

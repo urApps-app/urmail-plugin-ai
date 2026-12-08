@@ -61,6 +61,7 @@
   "plugin.urmail-ai.user_config.model.title": "Model",
   "plugin.urmail-ai.user_config.api_key.title": "API Key",
   "plugin.urmail-ai.widget.title": "AI Assistant",
+  "plugin.urmail-ai.widget.config.show_quick_prompts.title": "Show Quick Prompts",
   "plugin.urmail-ai.command.compose_assistant": "AI Compose Assistant",
   "plugin.urmail-ai.command.settings": "AI Assistant Settings",
   "plugin.urmail_ai.ui.loading": "Loading...",

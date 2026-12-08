@@ -215,6 +215,9 @@ func (p *WASMPlugin) HandleHTTP(ctx context.Context, req PluginHTTPRequest) Plug
 
 func normalizeAIRoutePath(raw string) string {
 	p := strings.TrimSpace(raw)
+	if before, _, ok := strings.Cut(p, "?"); ok {
+		p = before
+	}
 	if len(p) > 1 {
 		p = strings.TrimRight(p, "/")
 	}
@@ -229,10 +232,47 @@ func normalizeAIRoutePath(raw string) string {
 	return p
 }
 
+// OnActivate resets cached configuration and logs plugin activation.
+func (p *WASMPlugin) OnActivate(_ context.Context) {
+	p.InvalidateConfig()
+	p.plat.Log("info", "urmail-ai activated", nil)
+}
+
+// OnDeactivate resets cached configuration and logs plugin deactivation.
+func (p *WASMPlugin) OnDeactivate(_ context.Context) {
+	p.InvalidateConfig()
+	p.plat.Log("info", "urmail-ai deactivated", nil)
+}
+
+type widgetConfig struct {
+	ShowQuickPrompts *bool `json:"show_quick_prompts,omitempty"`
+}
+
+func parseRequestQuery(req PluginHTTPRequest) url.Values {
+	rawQuery := req.Query
+	if rawQuery == "" {
+		if _, after, ok := strings.Cut(req.Path, "?"); ok {
+			rawQuery = after
+		}
+	}
+	params, _ := url.ParseQuery(rawQuery)
+	return params
+}
+
 func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
 	mailboxID, ok := mailboxIDFromHeader(req.Headers)
 	if !ok {
 		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	var wcfg widgetConfig
+	if rawCfg := strings.TrimSpace(parseRequestQuery(req).Get("config")); rawCfg != "" {
+		if err := json.Unmarshal([]byte(rawCfg), &wcfg); err != nil {
+			return jsonError(400, "INVALID_PARAMS", "invalid widget config json")
+		}
+	}
+	showQuickPrompts := true
+	if wcfg.ShowQuickPrompts != nil {
+		showQuickPrompts = *wcfg.ShowQuickPrompts
 	}
 	cfg, err := p.loadConfig(ctx)
 	if err != nil {
@@ -251,6 +291,8 @@ func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest)
 			allowed = activeEndpoint != "" && activeModel != ""
 		}
 	}
+	anyAssistEnabled := cfg.EnableReadingAssist || cfg.EnableWritingAssist || cfg.EnablePhishingCheck
+	visible := anyAssistEnabled && (allowed || cfg.PersonalBYOKMode != "disabled")
 	quota := p.getDailyQuota(ctx, mailboxID)
 	value := fmt.Sprintf("%d", quota.Calls)
 	if cfg.DailyCallLimitPerMailbox > 0 {
@@ -265,10 +307,12 @@ func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest)
 		badge = "Ready"
 	}
 	return jsonResponse(200, map[string]any{
-		"value":        value,
-		"subtitle":     subtitle,
-		"badge":        badge,
-		"action_route": "/workspace/settings?tab=plugin:urmail-ai",
+		"visible":            visible,
+		"value":              value,
+		"subtitle":           subtitle,
+		"badge":              badge,
+		"show_quick_prompts": showQuickPrompts,
+		"action_route":       "/workspace/settings?tab=plugin:urmail-ai",
 	})
 }
 

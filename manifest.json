@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "1.2.2",
+  "version": "2.0.0",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "license": "AGPL-3.0",
@@ -115,6 +115,7 @@
       "route": "/workspace/settings?tab=plugin:urmail-ai"
     }
   ],
+  "nav_placement": "more",
   "home_widgets": [
     {
       "id": "ai_summary_card",
@@ -122,7 +123,19 @@
       "icon": "sparkles",
       "size": "1x1",
       "kind": "declarative",
-      "rpc_path": "/widget"
+      "rpc_path": "/widget",
+      "default_enabled": true,
+      "config_schema": {
+        "type": "object",
+        "properties": {
+          "show_quick_prompts": {
+            "type": "boolean",
+            "title": "Show Quick Prompts",
+            "title_key": "plugin.urmail-ai.widget.config.show_quick_prompts.title",
+            "default": true
+          }
+        }
+      }
     }
   ],
   "user_settings_schema": {

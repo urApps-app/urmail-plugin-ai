@@ -61,6 +61,7 @@
   "plugin.urmail-ai.user_config.model.title": "模型",
   "plugin.urmail-ai.user_config.api_key.title": "API 密钥",
   "plugin.urmail-ai.widget.title": "AI 助手",
+  "plugin.urmail-ai.widget.config.show_quick_prompts.title": "显示快速提示词",
   "plugin.urmail-ai.command.compose_assistant": "AI 写信助手",
   "plugin.urmail-ai.command.settings": "AI 助手设置",
   "plugin.urmail_ai.ui.loading": "加载中...",

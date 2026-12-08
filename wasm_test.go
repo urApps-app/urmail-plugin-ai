@@ -46,6 +46,12 @@ func TestManifestValid(t *testing.T) {
 			CallTimeoutMS int `json:"call_timeout_ms"`
 			MaxInstances  int `json:"max_instances"`
 		} `json:"wasm"`
+		NavPlacement string `json:"nav_placement"`
+		HomeWidgets  []struct {
+			ID             string          `json:"id"`
+			DefaultEnabled bool            `json:"default_enabled"`
+			ConfigSchema   json.RawMessage `json:"config_schema"`
+		} `json:"home_widgets"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatalf("unmarshal manifest.json: %v", err)
@@ -68,6 +74,15 @@ func TestManifestValid(t *testing.T) {
 	}
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
+	}
+	if m.Version != "2.0.0" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.0.0")
+	}
+	if m.NavPlacement != "more" {
+		t.Fatalf("manifest.nav_placement = %q, want %q", m.NavPlacement, "more")
+	}
+	if len(m.HomeWidgets) == 0 || m.HomeWidgets[0].ID != "ai_summary_card" || !m.HomeWidgets[0].DefaultEnabled || len(m.HomeWidgets[0].ConfigSchema) == 0 {
+		t.Fatalf("unexpected home_widgets: %+v", m.HomeWidgets)
 	}
 }
 
@@ -105,6 +120,20 @@ func TestI18nCatalogsMatch(t *testing.T) {
 	for k := range zhMap {
 		if _, ok := enMap[k]; !ok {
 			t.Errorf("key %q present in i18n/zh-CN.json but missing from i18n/en.json", k)
+		}
+	}
+	for _, required := range []string{
+		"plugin.ai.action.test",
+		"plugin.ai.action.test_ok",
+		"plugin.urmail_ai.slot.app",
+		"plugin.urmail-ai.widget.title",
+		"plugin.urmail-ai.widget.config.show_quick_prompts.title",
+	} {
+		if _, ok := enMap[required]; !ok {
+			t.Errorf("required key %q missing from i18n/en.json", required)
+		}
+		if _, ok := zhMap[required]; !ok {
+			t.Errorf("required key %q missing from i18n/zh-CN.json", required)
 		}
 	}
 }
