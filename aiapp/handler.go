@@ -293,27 +293,104 @@ func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest)
 	}
 	anyAssistEnabled := cfg.EnableReadingAssist || cfg.EnableWritingAssist || cfg.EnablePhishingCheck
 	visible := anyAssistEnabled && (allowed || cfg.PersonalBYOKMode != "disabled")
+	if !allowed {
+		return jsonResponse(200, map[string]any{
+			"visible":            visible,
+			"badge_key":          "plugin.urmail_ai.ui.unconfigured",
+			"badge_variant":      "secondary",
+			"show_quick_prompts": showQuickPrompts,
+			"action_route":       "/workspace/settings?tab=plugin:urmail-ai",
+			"empty": map[string]any{
+				"title_key":        "plugin.urmail-ai.widget.empty.title",
+				"description_key":  "plugin.urmail-ai.widget.empty.description",
+				"action_label_key": "plugin.urmail-ai.widget.empty.action",
+				"action_route":     "/workspace/settings?tab=plugin:urmail-ai",
+			},
+		})
+	}
+
 	quota := p.getDailyQuota(ctx, mailboxID)
-	value := fmt.Sprintf("%d", quota.Calls)
+	valueKey := "plugin.urmail-ai.widget.quota_value_unlimited"
+	valueParams := map[string]any{"used": quota.Calls}
 	if cfg.DailyCallLimitPerMailbox > 0 {
-		value = fmt.Sprintf("%d / %d", quota.Calls, cfg.DailyCallLimitPerMailbox)
+		valueKey = "plugin.urmail-ai.widget.quota_value_limited"
+		valueParams = map[string]any{
+			"used":  quota.Calls,
+			"limit": cfg.DailyCallLimitPerMailbox,
+		}
 	}
-	subtitle := strings.TrimSpace(activeProvider + " · " + activeModel)
-	if subtitle == "·" {
-		subtitle = "-"
+
+	items := []map[string]any{
+		{
+			"id":           "active_model",
+			"label_key":    "plugin.urmail-ai.widget.item.provider_model",
+			"label_params": map[string]any{"provider": activeProvider, "model": activeModel},
+			"meta_key":     "plugin.urmail_ai.ui.ready",
+			"status":       "ok",
+			"route":        "/workspace/settings?tab=plugin:urmail-ai",
+		},
 	}
-	badge := "Unconfigured"
-	if allowed {
-		badge = "Ready"
+	var actions []map[string]any
+	if showQuickPrompts {
+		if cfg.EnableReadingAssist {
+			items = append(items, map[string]any{
+				"id":        "summarize",
+				"label_key": "plugin.urmail-ai.widget.item.summarize",
+				"meta_key":  "plugin.urmail_ai.ui.summarize",
+				"status":    "ok",
+				"route":     "/workspace/mail",
+			})
+		}
+		if cfg.EnableWritingAssist {
+			items = append(items, map[string]any{
+				"id":        "draft",
+				"label_key": "plugin.urmail-ai.widget.item.draft",
+				"meta_key":  "plugin.urmail_ai.ui.draft_reply",
+				"status":    "ok",
+				"route":     "/workspace/mail",
+			})
+		}
+		if cfg.EnablePhishingCheck {
+			items = append(items, map[string]any{
+				"id":        "phishing",
+				"label_key": "plugin.urmail-ai.widget.item.phishing",
+				"meta_key":  "plugin.urmail_ai.ui.phishing_check",
+				"status":    "ok",
+				"route":     "/workspace/mail",
+			})
+		}
+		actions = []map[string]any{
+			{
+				"id":        "open_mail",
+				"label_key": "plugin.urmail-ai.widget.action.open_mail",
+				"route":     "/workspace/mail",
+				"variant":   "outline",
+			},
+			{
+				"id":        "open_settings",
+				"label_key": "plugin.urmail-ai.widget.action.settings",
+				"route":     "/workspace/settings?tab=plugin:urmail-ai",
+				"variant":   "ghost",
+			},
+		}
 	}
-	return jsonResponse(200, map[string]any{
+
+	payload := map[string]any{
 		"visible":            visible,
-		"value":              value,
-		"subtitle":           subtitle,
-		"badge":              badge,
+		"value_key":          valueKey,
+		"value_params":       valueParams,
+		"subtitle_key":       "plugin.urmail-ai.widget.quota_subtitle",
+		"badge_key":          "plugin.urmail_ai.ui.ready",
+		"badge_variant":      "success",
+		"items":              items,
 		"show_quick_prompts": showQuickPrompts,
 		"action_route":       "/workspace/settings?tab=plugin:urmail-ai",
-	})
+		"action_label_key":   "plugin.urmail-ai.widget.action.settings",
+	}
+	if len(actions) > 0 {
+		payload["actions"] = actions
+	}
+	return jsonResponse(200, payload)
 }
 
 func (p *WASMPlugin) handleGetMailboxPreferences(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {

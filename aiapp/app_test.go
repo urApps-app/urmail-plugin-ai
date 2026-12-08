@@ -418,16 +418,54 @@ func TestWidgetConfigAndVisibility(t *testing.T) {
 		t.Fatalf("GET /widget status = %d", r1.Status)
 	}
 	var w1 struct {
-		Visible          bool   `json:"visible"`
-		ShowQuickPrompts bool   `json:"show_quick_prompts"`
-		Badge            string `json:"badge"`
+		Visible          bool           `json:"visible"`
+		ShowQuickPrompts bool           `json:"show_quick_prompts"`
+		Badge            string         `json:"badge"`
+		BadgeKey         string         `json:"badge_key"`
+		BadgeVariant     string         `json:"badge_variant"`
+		Value            string         `json:"value"`
+		ValueKey         string         `json:"value_key"`
+		ValueParams      map[string]any `json:"value_params"`
+		Subtitle         string         `json:"subtitle"`
+		SubtitleKey      string         `json:"subtitle_key"`
+		Items            []struct {
+			ID          string         `json:"id"`
+			Label       string         `json:"label"`
+			LabelKey    string         `json:"label_key"`
+			LabelParams map[string]any `json:"label_params"`
+			Meta        string         `json:"meta"`
+			MetaKey     string         `json:"meta_key"`
+			Status      string         `json:"status"`
+			Route       string         `json:"route"`
+		} `json:"items"`
+		Actions []struct {
+			ID       string `json:"id"`
+			Label    string `json:"label"`
+			LabelKey string `json:"label_key"`
+			Route    string `json:"route"`
+		} `json:"actions"`
 	}
 	raw1, _ := base64.StdEncoding.DecodeString(r1.BodyB64)
 	if err := json.Unmarshal(raw1, &w1); err != nil {
 		t.Fatalf("unmarshal widget response: %v", err)
 	}
-	if !w1.Visible || !w1.ShowQuickPrompts || w1.Badge != "Ready" {
+	if !w1.Visible || !w1.ShowQuickPrompts {
 		t.Fatalf("unexpected default widget response: %+v", w1)
+	}
+	if w1.Badge != "" || w1.Value != "" || w1.Subtitle != "" {
+		t.Fatalf("expected zero hardcoded strings in widget response, got badge=%q value=%q subtitle=%q", w1.Badge, w1.Value, w1.Subtitle)
+	}
+	if w1.BadgeKey != "plugin.urmail_ai.ui.ready" || w1.BadgeVariant != "success" {
+		t.Fatalf("unexpected badge: key=%q variant=%q", w1.BadgeKey, w1.BadgeVariant)
+	}
+	if w1.ValueKey != "plugin.urmail-ai.widget.quota_value_limited" || w1.SubtitleKey != "plugin.urmail-ai.widget.quota_subtitle" {
+		t.Fatalf("unexpected value/subtitle keys: %q / %q", w1.ValueKey, w1.SubtitleKey)
+	}
+	if len(w1.Items) != 4 || w1.Items[0].ID != "active_model" || w1.Items[0].Status != "ok" || w1.Items[0].LabelKey != "plugin.urmail-ai.widget.item.provider_model" {
+		t.Fatalf("unexpected widget items: %+v", w1.Items)
+	}
+	if len(w1.Actions) != 2 || w1.Actions[0].Route != "/workspace/mail" {
+		t.Fatalf("unexpected widget actions: %+v", w1.Actions)
 	}
 
 	// With ?config={"show_quick_prompts":false}.
@@ -437,21 +475,62 @@ func TestWidgetConfigAndVisibility(t *testing.T) {
 		t.Fatalf("GET /widget?config=... status = %d", r2.Status)
 	}
 	var w2 struct {
-		Visible          bool `json:"visible"`
-		ShowQuickPrompts bool `json:"show_quick_prompts"`
+		Visible          bool              `json:"visible"`
+		ShowQuickPrompts bool              `json:"show_quick_prompts"`
+		Items            []json.RawMessage `json:"items"`
+		Actions          []json.RawMessage `json:"actions"`
 	}
 	raw2, _ := base64.StdEncoding.DecodeString(r2.BodyB64)
 	if err := json.Unmarshal(raw2, &w2); err != nil {
 		t.Fatalf("unmarshal widget response 2: %v", err)
 	}
-	if !w2.Visible || w2.ShowQuickPrompts {
-		t.Fatalf("expected visible=true, show_quick_prompts=false, got %+v", w2)
+	if !w2.Visible || w2.ShowQuickPrompts || len(w2.Items) != 1 || len(w2.Actions) != 0 {
+		t.Fatalf("expected visible=true, show_quick_prompts=false, 1 item, 0 actions, got %+v", w2)
 	}
 
 	// Invalid ?config= returns 400.
 	rBad := app.HandleHTTP(ctx, makeHTTPReq("GET", "/widget", "config=not-json", 42, nil))
 	if rBad.Status != 400 {
 		t.Fatalf("expected 400 for invalid widget config, got %d", rBad.Status)
+	}
+
+	// When unconfigured, returns empty state + unconfigured badge_key without value/items.
+	rawUnconfigured, _ := json.Marshal(PluginConfig{
+		Provider:            ProviderOpenAI,
+		Endpoint:            "",
+		Model:               "",
+		EnableReadingAssist: true,
+		PersonalBYOKMode:    "public",
+	})
+	plat.cfgJSON = rawUnconfigured
+	app.OnDeactivate(ctx)
+	app.OnActivate(ctx)
+
+	rUnconf := app.HandleHTTP(ctx, makeHTTPReq("GET", "/widget", "", 42, nil))
+	if rUnconf.Status != 200 {
+		t.Fatalf("GET /widget unconfigured status = %d", rUnconf.Status)
+	}
+	var wUnconf struct {
+		Visible  bool              `json:"visible"`
+		BadgeKey string            `json:"badge_key"`
+		ValueKey string            `json:"value_key"`
+		Items    []json.RawMessage `json:"items"`
+		Empty    *struct {
+			TitleKey       string `json:"title_key"`
+			DescriptionKey string `json:"description_key"`
+			ActionLabelKey string `json:"action_label_key"`
+			ActionRoute    string `json:"action_route"`
+		} `json:"empty"`
+	}
+	rawU, _ := base64.StdEncoding.DecodeString(rUnconf.BodyB64)
+	if err := json.Unmarshal(rawU, &wUnconf); err != nil {
+		t.Fatalf("unmarshal widget unconfigured response: %v", err)
+	}
+	if !wUnconf.Visible || wUnconf.BadgeKey != "plugin.urmail_ai.ui.unconfigured" || wUnconf.ValueKey != "" || len(wUnconf.Items) != 0 {
+		t.Fatalf("unexpected unconfigured widget payload: %+v", wUnconf)
+	}
+	if wUnconf.Empty == nil || wUnconf.Empty.TitleKey != "plugin.urmail-ai.widget.empty.title" || wUnconf.Empty.ActionRoute != "/workspace/settings?tab=plugin:urmail-ai" {
+		t.Fatalf("unexpected empty state: %+v", wUnconf.Empty)
 	}
 
 	// When all AI assist features are disabled, visible becomes false.

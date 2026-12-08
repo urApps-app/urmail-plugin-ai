@@ -41,6 +41,11 @@ func TestManifestValid(t *testing.T) {
 		Version       string `json:"version"`
 		Kind          string `json:"kind"`
 		Publisher     string `json:"publisher"`
+		I18n          map[string]struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Readme      string `json:"readme"`
+		} `json:"i18n"`
 		Wasm          *struct {
 			MemoryMaxMB   int `json:"memory_max_mb"`
 			CallTimeoutMS int `json:"call_timeout_ms"`
@@ -75,8 +80,14 @@ func TestManifestValid(t *testing.T) {
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
 	}
-	if m.Version != "2.0.0" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.0.0")
+	if m.Version != "2.1.0" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.1.0")
+	}
+	for _, loc := range []string{"zh-CN", "en"} {
+		meta, ok := m.I18n[loc]
+		if !ok || meta.Name == "" || meta.Description == "" || meta.Readme == "" {
+			t.Fatalf("manifest.i18n[%q] incomplete: %+v", loc, meta)
+		}
 	}
 	if m.NavPlacement != "more" {
 		t.Fatalf("manifest.nav_placement = %q, want %q", m.NavPlacement, "more")
@@ -128,6 +139,18 @@ func TestI18nCatalogsMatch(t *testing.T) {
 		"plugin.urmail_ai.slot.app",
 		"plugin.urmail-ai.widget.title",
 		"plugin.urmail-ai.widget.config.show_quick_prompts.title",
+		"plugin.urmail-ai.widget.empty.title",
+		"plugin.urmail-ai.widget.empty.description",
+		"plugin.urmail-ai.widget.empty.action",
+		"plugin.urmail-ai.widget.quota_value_limited",
+		"plugin.urmail-ai.widget.quota_value_unlimited",
+		"plugin.urmail-ai.widget.quota_subtitle",
+		"plugin.urmail-ai.widget.item.provider_model",
+		"plugin.urmail-ai.widget.item.summarize",
+		"plugin.urmail-ai.widget.item.draft",
+		"plugin.urmail-ai.widget.item.phishing",
+		"plugin.urmail-ai.widget.action.open_mail",
+		"plugin.urmail-ai.widget.action.settings",
 	} {
 		if _, ok := enMap[required]; !ok {
 			t.Errorf("required key %q missing from i18n/en.json", required)

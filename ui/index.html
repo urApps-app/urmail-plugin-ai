@@ -352,32 +352,40 @@
             document.getElementById("assist-actions").classList.add("hidden");
             document.getElementById("compose-box").classList.remove("hidden");
           } else if (slot === "message.banner") {
-            document.getElementById("assist-actions").classList.add("hidden");
+            const assistPanel = document.getElementById("assist-panel");
             const banner = document.getElementById("banner-box");
-            banner.classList.remove("hidden");
+            assistPanel.classList.add("hidden");
+            document.getElementById("assist-actions").classList.add("hidden");
+            banner.classList.add("hidden");
+            banner.textContent = "";
+            bridge.resize(0).catch(() => {});
             if (hostContext.folder && hostContext.uid_validity && hostContext.uid) {
-              banner.textContent = t("plugin.urmail_ai.ui.checking_safety", "Checking message safety...");
               const query = "folder=" + encodeURIComponent(String(hostContext.folder)) +
                 "&uid_validity=" + encodeURIComponent(String(hostContext.uid_validity)) +
                 "&uid=" + encodeURIComponent(String(hostContext.uid));
               bridge.rpc("GET", "/phishing?" + query)
                 .then((res) => {
                   const p = res && res.phishing;
-                  if (p && p.risk_level) {
+                  const risk = p && p.risk_level ? String(p.risk_level).trim().toLowerCase() : "";
+                  if (p && risk && risk !== "none" && risk !== "safe" && risk !== "low") {
                     const reasons = Array.isArray(p.reasons) && p.reasons.length > 0 ? (" — " + p.reasons.join("; ")) : "";
                     banner.textContent = t("plugin.urmail_ai.ui.phishing_risk_prefix", "Phishing risk") + ": " + p.risk_level + reasons;
+                    assistPanel.classList.remove("hidden");
+                    banner.classList.remove("hidden");
+                    notifyResize();
                   } else {
-                    banner.textContent = t("plugin.urmail_ai.ui.no_phishing_risk", "No phishing risk detected.");
+                    banner.classList.add("hidden");
+                    assistPanel.classList.add("hidden");
+                    bridge.resize(0).catch(() => {});
                   }
-                  notifyResize();
                 })
-                .catch((err) => {
-                  banner.textContent = err.message;
-                  notifyResize();
+                .catch(() => {
+                  banner.classList.add("hidden");
+                  assistPanel.classList.add("hidden");
+                  bridge.resize(0).catch(() => {});
                 });
-            } else {
-              banner.textContent = t("plugin.urmail_ai.ui.select_message_phishing", "Select an email message to view phishing analysis.");
             }
+            return;
           }
         }
         notifyResize();
@@ -463,7 +471,9 @@
           clearTimeout(readyTimer);
           document.documentElement.classList.add("urmail-ui-ready");
           onInit();
-          notifyResize();
+          if (slot !== "message.banner") {
+            notifyResize();
+          }
         }
       }
 
