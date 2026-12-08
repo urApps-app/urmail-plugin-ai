@@ -421,10 +421,11 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 	if toSave.Provider == "" {
 		toSave.Provider = ProviderOpenAI
 	}
-	raw, _ := json.Marshal(toSave) //nolint:gosec // user_cfg KV stores per-mailbox BYOK key inside isolated plugin KV
-	if err := p.plat.KVPut(ctx, fmt.Sprintf("user_cfg:%d", mailboxID), raw, 0); err != nil {
+	raw, _ := json.Marshal(toSave) //nolint:gosec // user_cfg KV stores per-mailbox BYOK key inside host-encrypted secret KV
+	if err := p.plat.KVPut(ctx, userConfigSecretKVKey(mailboxID), raw, 0); err != nil {
 		return jsonError(503, "AI_UNAVAILABLE", err.Error())
 	}
+	_ = p.plat.KVDelete(ctx, userConfigLegacyKVKey(mailboxID))
 
 	toSave.KeyConfigured = toSave.APIKey != ""
 	toSave.APIKey = ""
@@ -736,10 +737,22 @@ func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRe
 	})
 }
 
+func userConfigSecretKVKey(mailboxID int64) string {
+	return fmt.Sprintf("secret:user_cfg:%d", mailboxID)
+}
+
+func userConfigLegacyKVKey(mailboxID int64) string {
+	return fmt.Sprintf("user_cfg:%d", mailboxID)
+}
+
 func (p *WASMPlugin) getUserConfig(ctx context.Context, mailboxID int64) (userAIConfig, bool, error) {
-	raw, found, err := p.plat.KVGet(ctx, fmt.Sprintf("user_cfg:%d", mailboxID))
+	raw, found, err := p.plat.KVGet(ctx, userConfigSecretKVKey(mailboxID))
 	if err != nil || !found {
-		return userAIConfig{}, false, err
+		// Graceful fallback for legacy unencrypted entries or older hosts.
+		raw, found, err = p.plat.KVGet(ctx, userConfigLegacyKVKey(mailboxID))
+		if err != nil || !found {
+			return userAIConfig{}, false, err
+		}
 	}
 	var cfg userAIConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {

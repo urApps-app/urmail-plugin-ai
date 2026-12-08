@@ -345,3 +345,51 @@ func TestPluginSummarizeRequiresMailboxHeaderAndIgnoresBodyMailboxID(t *testing.
 		t.Fatalf("expected 429 daily quota exceeded, got %d", rQuota.Status)
 	}
 }
+
+func TestUserConfigSecretKVAndLegacyFallback(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(PluginConfig{
+		Provider:         ProviderOpenAI,
+		Endpoint:         "https://api.openai.com/v1",
+		Model:            "gpt-4o-mini",
+		PersonalBYOKMode: "allowed",
+	})
+	app, _ := NewWASMPlugin(plat)
+
+	// Legacy unencrypted key must still be readable via getUserConfig fallback.
+	legacyRaw, _ := json.Marshal(userAIConfig{
+		UseCustom: true,
+		Provider:  ProviderOpenAI,
+		Endpoint:  "https://api.openai.com/v1",
+		Model:     "gpt-4o-mini",
+		APIKey:    "sk-legacy-123",
+	})
+	_ = plat.KVPut(ctx, userConfigLegacyKVKey(42), legacyRaw, 0)
+
+	gotLegacy, found, err := app.getUserConfig(ctx, 42)
+	if err != nil || !found || gotLegacy.APIKey != "sk-legacy-123" {
+		t.Fatalf("expected legacy user_cfg fallback to return APIKey, got found=%v err=%v cfg=%+v", found, err, gotLegacy)
+	}
+
+	// Saving config via handlePutMailboxSettings must write to secret:user_cfg:42 and remove legacy user_cfg:42.
+	resp := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/settings", "", 42, map[string]any{
+		"use_custom": true,
+		"provider":   ProviderOpenAI,
+		"endpoint":   "https://api.openai.com/v1",
+		"model":      "gpt-4o-mini",
+		"api_key":    "sk-new-secret-456",
+	}))
+	if resp.Status != 200 {
+		t.Fatalf("PUT /settings failed: %d %s", resp.Status, resp.BodyB64)
+	}
+	if _, legacyStillExists := plat.kv[userConfigLegacyKVKey(42)]; legacyStillExists {
+		t.Fatal("expected legacy user_cfg:42 key to be deleted after migration to secret:user_cfg:42")
+	}
+	if _, secretExists := plat.kv[userConfigSecretKVKey(42)]; !secretExists {
+		t.Fatal("expected secret:user_cfg:42 key to be stored")
+	}
+	gotNew, found, err := app.getUserConfig(ctx, 42)
+	if err != nil || !found || gotNew.APIKey != "sk-new-secret-456" {
+		t.Fatalf("expected secret:user_cfg:42 to return new APIKey, got found=%v err=%v cfg=%+v", found, err, gotNew)
+	}
+}
