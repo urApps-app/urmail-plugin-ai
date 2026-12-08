@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title data-i18n="plugin.urmail-ai.name">AI Mail Assistant</title>
+  <link rel="stylesheet" href="/_plugin-sdk/ui-base.css" />
+  <style>html:not(.urmail-ui-ready) body{opacity:0}body{transition:opacity 120ms ease-out}</style>
   <style>
     :root {
       color-scheme: light dark;
@@ -439,6 +441,9 @@
       });
 
       async function init() {
+        const readyTimer = setTimeout(() => {
+          document.documentElement.classList.add("urmail-ui-ready");
+        }, 350);
         try {
           const [ctx, tokens] = await Promise.all([
             bridge.getContext().catch(() => null),
@@ -455,6 +460,8 @@
             bridge.loadTranslations(ctx && ctx.locale)
           ]);
         } finally {
+          clearTimeout(readyTimer);
+          document.documentElement.classList.add("urmail-ui-ready");
           onInit();
           notifyResize();
         }
