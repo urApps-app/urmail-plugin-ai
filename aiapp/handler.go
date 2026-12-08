@@ -188,6 +188,12 @@ func (p *WASMPlugin) HandleHTTP(ctx context.Context, req PluginHTTPRequest) Plug
 	switch {
 	case req.Method == http.MethodGet && route == "/target":
 		return p.handleMailboxTarget(ctx, req)
+	case req.Method == http.MethodGet && route == "/widget":
+		return p.handleGetWidget(ctx, req)
+	case req.Method == http.MethodGet && route == "/preferences":
+		return p.handleGetMailboxPreferences(ctx, req)
+	case req.Method == http.MethodPatch && route == "/preferences":
+		return p.handlePutMailboxSettings(ctx, req)
 	case req.Method == http.MethodGet && route == "/settings":
 		return p.handleGetMailboxSettings(ctx, req)
 	case req.Method == http.MethodPut && route == "/settings":
@@ -221,6 +227,63 @@ func normalizeAIRoutePath(raw string) string {
 		}
 	}
 	return p
+}
+
+func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	cfg, err := p.loadConfig(ctx)
+	if err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
+	userCfg, hasCustom, _ := p.getUserConfig(ctx, mailboxID)
+	activeProvider := cfg.Provider
+	activeModel := cfg.Model
+	activeEndpoint := cfg.Endpoint
+	allowed := cfg.Endpoint != "" && cfg.Model != ""
+	if hasCustom && userCfg.UseCustom && cfg.PersonalBYOKMode != "disabled" {
+		if err := validateBYOKGovernance(cfg, userCfg.Endpoint); err == nil {
+			activeProvider = userCfg.Provider
+			activeModel = userCfg.Model
+			activeEndpoint = userCfg.Endpoint
+			allowed = activeEndpoint != "" && activeModel != ""
+		}
+	}
+	quota := p.getDailyQuota(ctx, mailboxID)
+	value := fmt.Sprintf("%d", quota.Calls)
+	if cfg.DailyCallLimitPerMailbox > 0 {
+		value = fmt.Sprintf("%d / %d", quota.Calls, cfg.DailyCallLimitPerMailbox)
+	}
+	subtitle := strings.TrimSpace(activeProvider + " · " + activeModel)
+	if subtitle == "·" {
+		subtitle = "-"
+	}
+	badge := "Unconfigured"
+	if allowed {
+		badge = "Ready"
+	}
+	return jsonResponse(200, map[string]any{
+		"value":        value,
+		"subtitle":     subtitle,
+		"badge":        badge,
+		"action_route": "/workspace/settings?tab=plugin:urmail-ai",
+	})
+}
+
+func (p *WASMPlugin) handleGetMailboxPreferences(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+	mailboxID, ok := mailboxIDFromHeader(req.Headers)
+	if !ok {
+		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
+	}
+	userCfg, hasCustom, _ := p.getUserConfig(ctx, mailboxID)
+	if !hasCustom {
+		userCfg = userAIConfig{Provider: ProviderOpenAI}
+	}
+	userCfg.APIKey = ""
+	userCfg.ClearAPIKey = false
+	return jsonResponse(200, userCfg)
 }
 
 func (p *WASMPlugin) handleMailboxTarget(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {

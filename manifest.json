@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "license": "AGPL-3.0",
@@ -72,7 +72,7 @@
       "kind": "iframe_panel",
       "label_key": "plugin.ai.slot.message_banner",
       "title_key": "plugin.ai.slot.message_banner_title",
-      "icon": "shield-alert",
+      "icon": "sparkles",
       "path": "ui/index.html?slot=message.banner",
       "sandbox": ["allow-scripts"]
     },
@@ -82,7 +82,7 @@
       "kind": "iframe_panel",
       "label_key": "plugin.ai.slot.compose_toolbar",
       "title_key": "plugin.ai.slot.compose_toolbar_title",
-      "icon": "wand-2",
+      "icon": "sparkles",
       "path": "ui/index.html?slot=compose.toolbar",
       "sandbox": ["allow-scripts"]
     },
@@ -97,11 +97,126 @@
       "sandbox": ["allow-scripts"]
     }
   ],
+  "command_actions": [
+    {
+      "id": "ai_compose_assistant",
+      "label_key": "plugin.urmail-ai.command.compose_assistant",
+      "keywords": ["ai", "compose", "draft", "write"],
+      "icon": "sparkles",
+      "action": "navigate",
+      "route": "/workspace/apps/urmail-ai"
+    },
+    {
+      "id": "ai_settings",
+      "label_key": "plugin.urmail-ai.command.settings",
+      "keywords": ["ai", "settings", "byok"],
+      "icon": "sparkles",
+      "action": "navigate",
+      "route": "/workspace/settings?tab=plugin:urmail-ai"
+    }
+  ],
+  "home_widgets": [
+    {
+      "id": "ai_summary_card",
+      "title_key": "plugin.urmail-ai.widget.title",
+      "icon": "sparkles",
+      "size": "1x1",
+      "kind": "declarative",
+      "rpc_path": "/widget"
+    }
+  ],
+  "user_settings_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "AI Assistant Personal Settings",
+    "type": "object",
+    "x-endpoint": "/preferences",
+    "x-sections": [
+      {
+        "id": "byok",
+        "title": "Personal API Key (BYOK)",
+        "title_key": "plugin.urmail-ai.user_section.byok",
+        "fields": ["use_custom", "provider", "endpoint", "model", "api_key"]
+      }
+    ],
+    "properties": {
+      "use_custom": {
+        "type": "boolean",
+        "title": "Use custom personal API key (BYOK)",
+        "title_key": "plugin.urmail-ai.user_config.use_custom.title",
+        "default": false
+      },
+      "provider": {
+        "type": "string",
+        "title": "Provider",
+        "title_key": "plugin.urmail-ai.user_config.provider.title",
+        "enum": ["openai", "anthropic", "azure", "ollama"],
+        "default": "openai",
+        "x-visible-when": { "field": "use_custom", "equals": true }
+      },
+      "endpoint": {
+        "type": "string",
+        "title": "API Endpoint",
+        "title_key": "plugin.urmail-ai.user_config.endpoint.title",
+        "default": "https://api.openai.com/v1",
+        "x-visible-when": { "field": "use_custom", "equals": true }
+      },
+      "model": {
+        "type": "string",
+        "title": "Model",
+        "title_key": "plugin.urmail-ai.user_config.model.title",
+        "default": "gpt-4o-mini",
+        "x-visible-when": { "field": "use_custom", "equals": true }
+      },
+      "api_key": {
+        "type": "string",
+        "title": "API Key",
+        "title_key": "plugin.urmail-ai.user_config.api_key.title",
+        "format": "password",
+        "x-visible-when": { "field": "use_custom", "equals": true }
+      }
+    }
+  },
   "config_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "AI Mail Assistant Configuration",
     "type": "object",
     "additionalProperties": false,
+    "x-sections": [
+      {
+        "id": "provider_credentials",
+        "title": "Provider & Credentials",
+        "title_key": "plugin.urmail-ai.section.provider_credentials",
+        "fields": ["provider", "endpoint", "api_key", "allow_private_endpoint", "allowed_private_endpoints"],
+        "x-actions": [
+          {
+            "id": "test",
+            "label": "Test Connection",
+            "label_key": "plugin.ai.action.test",
+            "variant": "outline"
+          }
+        ]
+      },
+      {
+        "id": "model_limits",
+        "title": "Model & Limits",
+        "title_key": "plugin.urmail-ai.section.model_limits",
+        "fields": ["model", "daily_call_limit_per_mailbox", "daily_token_limit_per_mailbox"]
+      },
+      {
+        "id": "privacy_phishing",
+        "title": "Privacy & Phishing",
+        "title_key": "plugin.urmail-ai.section.privacy_phishing",
+        "fields": ["enable_reading_assist", "enable_writing_assist", "enable_phishing_check", "personal_byok_mode", "approved_byok_endpoints"]
+      }
+    ],
+    "x-actions": [
+      {
+        "id": "test",
+        "label": "Test Connection",
+        "label_key": "plugin.ai.action.test",
+        "variant": "outline"
+      }
+    ],
     "properties": {
       "provider": {
         "type": "string",
@@ -139,7 +254,8 @@
         "title": "Allowed Private Endpoints",
         "description": "Explicitly allowlisted private endpoint URLs (e.g. local Ollama).",
         "items": { "type": "string" },
-        "default": []
+        "default": [],
+        "x-visible-when": { "field": "allow_private_endpoint", "equals": true }
       },
       "enable_reading_assist": {
         "type": "boolean",
@@ -171,7 +287,8 @@
         "title": "Approved BYOK Endpoints",
         "description": "Allowlisted endpoints when Personal BYOK Mode is set to approved.",
         "items": { "type": "string" },
-        "default": []
+        "default": [],
+        "x-visible-when": { "field": "personal_byok_mode", "equals": "approved" }
       },
       "daily_call_limit_per_mailbox": {
         "type": "integer",

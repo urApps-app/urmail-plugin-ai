@@ -3,18 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AI Mail Assistant</title>
+  <title data-i18n="plugin.urmail-ai.name">AI Mail Assistant</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #ffffff;
-      --surface: #f8fafc;
-      --ink: #0f172a;
-      --muted: #475569;
-      --border: #cbd5e1;
-      --cta: #2563eb;
-      --cta-fg: #ffffff;
-      --danger: #b91c1c;
       --warn-bg: #fef3c7;
       --warn-fg: #92400e;
       --ok-bg: #dcfce7;
@@ -22,14 +14,6 @@
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]):not(.light) {
-        --bg: #0f172a;
-        --surface: #1e293b;
-        --ink: #f8fafc;
-        --muted: #cbd5e1;
-        --border: #475569;
-        --cta: #2563eb;
-        --cta-fg: #ffffff;
-        --danger: #f87171;
         --warn-bg: #451a03;
         --warn-fg: #fde68a;
         --ok-bg: #14532d;
@@ -38,84 +22,29 @@
     }
     :root[data-theme="dark"],
     :root.dark {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --ink: #f8fafc;
-      --muted: #cbd5e1;
-      --border: #475569;
-      --cta: #2563eb;
-      --cta-fg: #ffffff;
-      --danger: #f87171;
       --warn-bg: #451a03;
       --warn-fg: #fde68a;
       --ok-bg: #14532d;
       --ok-fg: #bbf7d0;
     }
-    * { box-sizing: border-box; }
     body {
-      margin: 0;
       padding: 16px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      font-size: 14px;
-      line-height: 1.5;
-      background: var(--bg);
-      color: var(--ink);
     }
     .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px;
       margin-bottom: 12px;
+      border-radius: var(--vellum-radius-md, var(--radius, 0.5rem));
     }
     .header {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      margin-bottom: 8px;
-    }
-    h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--ink); }
-    .header h2 { margin-bottom: 0; }
-    label { display: block; font-size: 12px; font-weight: 500; color: var(--ink); margin-bottom: 4px; }
-    input, select, textarea {
-      width: 100%;
-      padding: 8px 10px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      background: var(--bg);
-      color: var(--ink);
-      font-size: 13px;
       margin-bottom: 10px;
     }
-    input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+    h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+    .header h2 { margin-bottom: 0; }
+    input, select, textarea { margin-bottom: 10px; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    button {
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 7px 12px;
-      font-size: 13px;
-      font-weight: 500;
-      cursor: pointer;
-      background: var(--bg);
-      color: var(--ink);
-    }
-    button.primary {
-      background: var(--cta);
-      color: var(--cta-fg);
-      border-color: var(--cta);
-    }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--ink);
-    }
     .badge.ok { background: var(--ok-bg); color: var(--ok-fg); border-color: transparent; }
     .badge.warn { background: var(--warn-bg); color: var(--warn-fg); border-color: transparent; }
     .status { font-size: 12px; color: var(--muted); margin-top: 8px; }
@@ -129,7 +58,7 @@
     .meta-box {
       background: var(--bg);
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: var(--vellum-radius-sm, var(--radius, 0.375rem));
       padding: 8px 10px;
       font-size: 12px;
     }
@@ -140,7 +69,7 @@
       background: var(--bg);
       color: var(--ink);
       border: 1px solid var(--border);
-      border-radius: 6px;
+      border-radius: var(--vellum-radius-sm, var(--radius, 0.375rem));
       padding: 10px;
       margin-top: 10px;
       font-size: 13px;
@@ -148,7 +77,7 @@
     .banner {
       background: var(--warn-bg);
       color: var(--warn-fg);
-      border-radius: 8px;
+      border-radius: var(--vellum-radius-sm, var(--radius, 0.375rem));
       padding: 10px 12px;
       font-size: 13px;
     }
@@ -159,56 +88,56 @@
   <div id="app">
     <div id="workbench-panel" class="card hidden">
       <div class="header">
-        <h2>AI Workspace Assistant</h2>
-        <span id="wb-badge" class="badge">Loading...</span>
+        <h2 data-i18n="plugin.urmail_ai.slot.app_title">AI Workspace Assistant</h2>
+        <span id="wb-badge" class="badge" data-i18n="plugin.urmail_ai.ui.loading">Loading...</span>
       </div>
       <div class="meta-grid">
         <div class="meta-box">
-          <div class="meta-label">Active Provider / Model</div>
+          <div class="meta-label" data-i18n="plugin.urmail_ai.ui.active_provider_model">Active Provider / Model</div>
           <div id="wb-provider" class="meta-value">-</div>
         </div>
         <div class="meta-box">
-          <div class="meta-label">BYOK Mode</div>
+          <div class="meta-label" data-i18n="plugin.urmail_ai.ui.byok_mode">BYOK Mode</div>
           <div id="wb-byok" class="meta-value">-</div>
         </div>
         <div class="meta-box">
-          <div class="meta-label">Cloud Consent</div>
+          <div class="meta-label" data-i18n="plugin.urmail_ai.ui.cloud_consent">Cloud Consent</div>
           <div id="wb-consent" class="meta-value">-</div>
         </div>
         <div class="meta-box">
-          <div class="meta-label">Daily Quota</div>
+          <div class="meta-label" data-i18n="plugin.urmail_ai.ui.daily_quota">Daily Quota</div>
           <div id="wb-quota" class="meta-value">-</div>
         </div>
       </div>
       <div id="wb-consent-banner" class="banner hidden" style="margin-bottom:10px;">
-        Cloud AI consent is required before sending requests to a cloud provider.
+        <span data-i18n="plugin.urmail_ai.ui.consent_banner">Cloud AI consent is required before sending requests to a cloud provider.</span>
         <div class="row" style="margin-top:8px;">
-          <button id="btn-wb-consent" class="primary" type="button">Allow Cloud AI</button>
+          <button id="btn-wb-consent" class="primary" type="button" data-i18n="plugin.urmail_ai.ui.allow_cloud_ai">Allow Cloud AI</button>
         </div>
       </div>
-      <label for="wb-prompt">Quick Prompt</label>
-      <textarea id="wb-prompt" rows="3" placeholder="Draft an email, summarize an idea, or ask for a template..."></textarea>
+      <label for="wb-prompt" data-i18n="plugin.urmail_ai.ui.quick_prompt">Quick Prompt</label>
+      <textarea id="wb-prompt" rows="3" placeholder="Draft an email, summarize an idea, or ask for a template..." data-i18n-placeholder="plugin.urmail_ai.ui.quick_prompt_placeholder"></textarea>
       <div class="row">
-        <button id="btn-wb-run" class="primary" type="button">Generate</button>
+        <button id="btn-wb-run" class="primary" type="button" data-i18n="plugin.urmail_ai.ui.generate">Generate</button>
       </div>
       <div id="wb-output" class="output hidden"></div>
       <div id="wb-status" class="status"></div>
     </div>
 
     <div id="assist-panel" class="card hidden">
-      <h2 id="panel-title">AI Mail Assistant</h2>
+      <h2 id="panel-title" data-i18n="plugin.urmail_ai.slot.message_toolbar_title">AI Mail Assistant</h2>
       <div id="banner-box" class="banner hidden"></div>
       <div id="assist-actions" class="row">
-        <button id="btn-summarize" class="primary" type="button">Summarize</button>
-        <button id="btn-reply" type="button">Draft Reply</button>
-        <button id="btn-phishing" type="button">Phishing Check</button>
+        <button id="btn-summarize" class="primary" type="button" data-i18n="plugin.urmail_ai.ui.summarize">Summarize</button>
+        <button id="btn-reply" type="button" data-i18n="plugin.urmail_ai.ui.draft_reply">Draft Reply</button>
+        <button id="btn-phishing" type="button" data-i18n="plugin.urmail_ai.ui.phishing_check">Phishing Check</button>
       </div>
       <div id="compose-box" class="hidden" style="margin-top:10px;">
-        <label for="prompt-input">Instruction</label>
-        <textarea id="prompt-input" rows="3" placeholder="Write a polite follow-up..."></textarea>
+        <label for="prompt-input" data-i18n="plugin.urmail_ai.ui.instruction">Instruction</label>
+        <textarea id="prompt-input" rows="3" placeholder="Write a polite follow-up..." data-i18n-placeholder="plugin.urmail_ai.ui.instruction_placeholder"></textarea>
         <div class="row">
-          <button id="btn-generate" class="primary" type="button">Generate</button>
-          <button id="btn-insert" type="button" class="hidden">Insert into Composer</button>
+          <button id="btn-generate" class="primary" type="button" data-i18n="plugin.urmail_ai.ui.generate">Generate</button>
+          <button id="btn-insert" type="button" class="hidden" data-i18n="plugin.urmail_ai.ui.insert_composer">Insert into Composer</button>
         </div>
       </div>
       <div id="assist-output" class="output hidden"></div>
@@ -216,25 +145,25 @@
     </div>
 
     <div id="settings-panel" class="card hidden">
-      <h2>AI Assistant &amp; BYOK Settings</h2>
+      <h2 data-i18n="plugin.urmail_ai.slot.settings_nav_title">AI Assistant &amp; BYOK Settings</h2>
       <div id="target-summary" class="status" style="margin-bottom:10px;"></div>
-      <label><input id="cfg-use-custom" type="checkbox" style="width:auto;margin-right:6px;" /> Use custom personal API key (BYOK)</label>
-      <label for="cfg-provider">Provider</label>
+      <label><input id="cfg-use-custom" type="checkbox" style="width:auto;margin-right:6px;" /> <span data-i18n="plugin.urmail_ai.ui.use_custom_label">Use custom personal API key (BYOK)</span></label>
+      <label for="cfg-provider" data-i18n="plugin.urmail_ai.ui.provider_label">Provider</label>
       <select id="cfg-provider">
-        <option value="openai">OpenAI / Compatible</option>
-        <option value="anthropic">Anthropic</option>
-        <option value="azure">Azure OpenAI</option>
-        <option value="ollama">Ollama</option>
+        <option value="openai" data-i18n="plugin.urmail_ai.ui.provider_openai">OpenAI / Compatible</option>
+        <option value="anthropic" data-i18n="plugin.urmail_ai.ui.provider_anthropic">Anthropic</option>
+        <option value="azure" data-i18n="plugin.urmail_ai.ui.provider_azure">Azure OpenAI</option>
+        <option value="ollama" data-i18n="plugin.urmail_ai.ui.provider_ollama">Ollama</option>
       </select>
-      <label for="cfg-endpoint">Endpoint</label>
+      <label for="cfg-endpoint" data-i18n="plugin.urmail_ai.ui.endpoint_label">Endpoint</label>
       <input id="cfg-endpoint" type="url" placeholder="https://api.openai.com/v1" />
-      <label for="cfg-model">Model</label>
+      <label for="cfg-model" data-i18n="plugin.urmail_ai.ui.model_label">Model</label>
       <input id="cfg-model" type="text" placeholder="gpt-4o-mini" />
-      <label for="cfg-apikey">API Key (leave blank to keep existing)</label>
+      <label for="cfg-apikey" data-i18n="plugin.urmail_ai.ui.apikey_label">API Key (leave blank to keep existing)</label>
       <input id="cfg-apikey" type="password" placeholder="sk-..." />
       <div class="row">
-        <button id="btn-save-settings" class="primary" type="button">Save Settings</button>
-        <button id="btn-consent-cloud" type="button">Allow Cloud AI</button>
+        <button id="btn-save-settings" class="primary" type="button" data-i18n="plugin.urmail_ai.ui.save_settings">Save Settings</button>
+        <button id="btn-consent-cloud" type="button" data-i18n="plugin.urmail_ai.ui.allow_cloud_ai">Allow Cloud AI</button>
       </div>
       <div id="settings-status" class="status"></div>
     </div>
@@ -249,6 +178,10 @@
       const slot = params.get("slot") || "settings.nav";
       let hostContext = {};
       let lastGenerated = "";
+
+      function t(key, fallback) {
+        return bridge.t(key, fallback);
+      }
 
       function notifyResize() {
         bridge.resize(document.documentElement.scrollHeight).catch(() => {});
@@ -266,19 +199,19 @@
         if (operation === "summarize" && Array.isArray(result.bullets)) {
           const lines = result.bullets.map((b) => "• " + b);
           if (Array.isArray(result.todos) && result.todos.length > 0) {
-            lines.push("", "Todos:");
-            result.todos.forEach((t) => lines.push("- " + (t.task || JSON.stringify(t))));
+            lines.push("", t("plugin.urmail_ai.ui.todos_label", "Todos:"));
+            result.todos.forEach((td) => lines.push("- " + (td.task || JSON.stringify(td))));
           }
           return lines.join("\n");
         }
         if ((operation === "draft_new" || operation === "draft_reply") && (result.body || result.subject)) {
           const parts = [];
-          if (result.subject) parts.push("Subject: " + result.subject);
+          if (result.subject) parts.push(t("plugin.urmail_ai.ui.subject_label", "Subject:") + " " + result.subject);
           if (result.body) parts.push(result.body);
           return parts.join("\n\n");
         }
         if (operation === "phishing" && result.risk_level) {
-          const lines = ["Risk Level: " + result.risk_level + (typeof result.score === "number" ? " (" + result.score + ")" : "")];
+          const lines = [t("plugin.urmail_ai.ui.risk_level_label", "Risk Level:") + " " + result.risk_level + (typeof result.score === "number" ? " (" + result.score + ")" : "")];
           if (Array.isArray(result.reasons) && result.reasons.length > 0) {
             result.reasons.forEach((r) => lines.push("• " + r));
           }
@@ -309,7 +242,7 @@
 
       async function runAssist(operation, instructionOverride, outputElId, statusElId) {
         const statusEl = document.getElementById(statusElId || "assist-status");
-        setStatus(statusEl, "Running...", false);
+        setStatus(statusEl, t("plugin.urmail_ai.ui.running", "Running..."), false);
         try {
           const instruction = typeof instructionOverride === "string"
             ? instructionOverride
@@ -332,7 +265,7 @@
           if (slot === "compose.toolbar" && lastGenerated) {
             document.getElementById("btn-insert").classList.remove("hidden");
           }
-          setStatus(statusEl, "Done", false);
+          setStatus(statusEl, t("plugin.urmail_ai.ui.done", "Done"), false);
         } catch (err) {
           setStatus(statusEl, err.message, true);
         }
@@ -351,27 +284,31 @@
             (target.provider || "-") + " / " + (target.model || "-");
           document.getElementById("wb-byok").textContent =
             ai.use_custom
-              ? ("Custom (" + (ai.provider || "-") + ")")
-              : ("Platform (" + (target.personal_byok_mode || settings.personal_byok_mode || "disabled") + ")");
+              ? (t("plugin.urmail_ai.ui.custom_prefix", "Custom") + " (" + (ai.provider || "-") + ")")
+              : (t("plugin.urmail_ai.ui.platform_prefix", "Platform") + " (" + (target.personal_byok_mode || settings.personal_byok_mode || "disabled") + ")");
           const consented = Boolean(settings.cloud_consented);
           const consentRequired = Boolean(target.consent_required);
           document.getElementById("wb-consent").textContent =
-            consentRequired ? "Consent required" : (consented ? "Consented" : (target.is_cloud ? "Not required" : "Local / N/A"));
+            consentRequired
+              ? t("plugin.urmail_ai.ui.consent_required", "Consent required")
+              : (consented
+                  ? t("plugin.urmail_ai.ui.consented", "Consented")
+                  : (target.is_cloud ? t("plugin.urmail_ai.ui.not_required", "Not required") : t("plugin.urmail_ai.ui.local_na", "Local / N/A")));
           const quota = target.quota || settings.quota || {};
           document.getElementById("wb-quota").textContent =
-            (quota.used_calls || 0) + " / " + (quota.daily_call_limit || "∞") + " calls";
+            (quota.used_calls || 0) + " / " + (quota.daily_call_limit || "∞") + " " + t("plugin.urmail_ai.ui.calls_unit", "calls");
 
           if (target.allowed) {
-            badge.textContent = "Ready";
+            badge.textContent = t("plugin.urmail_ai.ui.ready", "Ready");
             badge.className = "badge ok";
           } else {
-            badge.textContent = "Unconfigured";
+            badge.textContent = t("plugin.urmail_ai.ui.unconfigured", "Unconfigured");
             badge.className = "badge warn";
           }
           document.getElementById("wb-consent-banner").classList.toggle("hidden", !consentRequired);
           setStatus(statusEl, "", false);
         } catch (err) {
-          badge.textContent = "Error";
+          badge.textContent = t("plugin.urmail_ai.ui.error", "Error");
           badge.className = "badge";
           setStatus(statusEl, err.message, true);
         }
@@ -387,8 +324,8 @@
             bridge.rpc("GET", "/settings")
           ]);
           const ai = (settings && settings.ai) || {};
-          summaryEl.textContent = "Active: " + (target.provider || "-") + " / " + (target.model || "-") +
-            (settings.cloud_consented ? " (Cloud consented)" : "");
+          summaryEl.textContent = t("plugin.urmail_ai.ui.active_prefix", "Active") + ": " + (target.provider || "-") + " / " + (target.model || "-") +
+            (settings.cloud_consented ? (" " + t("plugin.urmail_ai.ui.cloud_consented_tag", "(Cloud consented)")) : "");
           document.getElementById("cfg-use-custom").checked = Boolean(ai.use_custom);
           if (ai.provider) document.getElementById("cfg-provider").value = ai.provider;
           document.getElementById("cfg-endpoint").value = ai.endpoint || "";
@@ -417,7 +354,7 @@
             const banner = document.getElementById("banner-box");
             banner.classList.remove("hidden");
             if (hostContext.folder && hostContext.uid_validity && hostContext.uid) {
-              banner.textContent = "Checking message safety...";
+              banner.textContent = t("plugin.urmail_ai.ui.checking_safety", "Checking message safety...");
               const query = "folder=" + encodeURIComponent(String(hostContext.folder)) +
                 "&uid_validity=" + encodeURIComponent(String(hostContext.uid_validity)) +
                 "&uid=" + encodeURIComponent(String(hostContext.uid));
@@ -426,9 +363,9 @@
                   const p = res && res.phishing;
                   if (p && p.risk_level) {
                     const reasons = Array.isArray(p.reasons) && p.reasons.length > 0 ? (" — " + p.reasons.join("; ")) : "";
-                    banner.textContent = "Phishing risk: " + p.risk_level + reasons;
+                    banner.textContent = t("plugin.urmail_ai.ui.phishing_risk_prefix", "Phishing risk") + ": " + p.risk_level + reasons;
                   } else {
-                    banner.textContent = "No phishing risk detected.";
+                    banner.textContent = t("plugin.urmail_ai.ui.no_phishing_risk", "No phishing risk detected.");
                   }
                   notifyResize();
                 })
@@ -437,7 +374,7 @@
                   notifyResize();
                 });
             } else {
-              banner.textContent = "Select an email message to view phishing analysis.";
+              banner.textContent = t("plugin.urmail_ai.ui.select_message_phishing", "Select an email message to view phishing analysis.");
             }
           }
         }
@@ -447,7 +384,7 @@
       document.getElementById("btn-wb-run").addEventListener("click", () => {
         const instruction = (document.getElementById("wb-prompt").value || "").trim();
         if (!instruction) {
-          setStatus(document.getElementById("wb-status"), "Please enter a prompt.", true);
+          setStatus(document.getElementById("wb-status"), t("plugin.urmail_ai.ui.enter_prompt", "Please enter a prompt."), true);
           return;
         }
         runAssist("draft_new", instruction, "wb-output", "wb-status");
@@ -456,7 +393,7 @@
         const statusEl = document.getElementById("wb-status");
         try {
           await bridge.rpc("POST", "/consent", { allow_cloud: true });
-          setStatus(statusEl, "Cloud AI consent recorded.", false);
+          setStatus(statusEl, t("plugin.urmail_ai.consent_recorded", "Cloud AI consent recorded"), false);
           bridge.notify("success", "plugin.urmail_ai.consent_recorded").catch(() => {});
           loadWorkbench();
         } catch (err) {
@@ -473,7 +410,7 @@
       });
       document.getElementById("btn-save-settings").addEventListener("click", async () => {
         const statusEl = document.getElementById("settings-status");
-        setStatus(statusEl, "Saving...", false);
+        setStatus(statusEl, t("plugin.urmail_ai.ui.saving", "Saving..."), false);
         try {
           await bridge.rpc("PUT", "/settings", {
             use_custom: document.getElementById("cfg-use-custom").checked,
@@ -483,7 +420,7 @@
             api_key: document.getElementById("cfg-apikey").value.trim()
           });
           document.getElementById("cfg-apikey").value = "";
-          setStatus(statusEl, "Settings saved.", false);
+          setStatus(statusEl, t("plugin.urmail_ai.settings_saved", "AI settings saved"), false);
           bridge.notify("success", "plugin.urmail_ai.settings_saved").catch(() => {});
           loadSettings();
         } catch (err) {
@@ -494,7 +431,7 @@
         const statusEl = document.getElementById("settings-status");
         try {
           await bridge.rpc("POST", "/consent", { allow_cloud: true });
-          setStatus(statusEl, "Cloud AI consent recorded.", false);
+          setStatus(statusEl, t("plugin.urmail_ai.consent_recorded", "Cloud AI consent recorded"), false);
           bridge.notify("success", "plugin.urmail_ai.consent_recorded").catch(() => {});
         } catch (err) {
           setStatus(statusEl, err.message, true);
@@ -510,10 +447,13 @@
           if (ctx && typeof ctx === "object") {
             hostContext = ctx;
           }
-          await bridge.syncThemeTokens({
-            theme_mode: ctx && ctx.theme_mode,
-            tokens: tokens
-          });
+          await Promise.all([
+            bridge.syncThemeTokens({
+              theme_mode: ctx && ctx.theme_mode,
+              tokens: tokens
+            }),
+            bridge.loadTranslations(ctx && ctx.locale)
+          ]);
         } finally {
           onInit();
           notifyResize();
