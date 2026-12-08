@@ -1,6 +1,6 @@
 //go:build wasip1
 
-// Package main is the WASM (wasip1) entrypoint for the urMail.cn AI Mail Assistant plugin.
+// Package main is the WASM (wasip1) entrypoint for the urMail AI Mail Assistant plugin.
 package main
 
 import (

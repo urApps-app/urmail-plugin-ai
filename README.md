@@ -1,6 +1,6 @@
 # urmail-ai
 
-Official AI Mail Assistant WASM plugin (`.urplug`) for [urMail.cn](https://github.com/urApps-app/urmail).
+Official AI Mail Assistant WASM plugin (`.urplug`) for [urMail](https://github.com/urApps-app/urmail).
 
 Provides privacy-first email summarization, writing assistance, and phishing risk analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama, with optional per-mailbox BYOK and daily usage quotas.
 
