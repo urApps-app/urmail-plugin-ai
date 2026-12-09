@@ -836,6 +836,88 @@ func (p *WASMPlugin) handleGetPhishing(ctx context.Context, req PluginHTTPReques
 	return jsonResponse(200, map[string]any{"phishing": json.RawMessage(raw)})
 }
 
+// RenderMetaFilter enriches mail.message.render_meta filter values with cached
+// AI phishing/safety metadata when available for the target message.
+func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawValue, rawArgs json.RawMessage) json.RawMessage {
+	if mailboxID <= 0 || len(rawArgs) == 0 {
+		return rawValue
+	}
+	var args struct {
+		Folder      string `json:"folder"`
+		UIDValidity uint32 `json:"uid_validity"`
+		UID         uint32 `json:"uid"`
+	}
+	if err := json.Unmarshal(rawArgs, &args); err != nil {
+		return rawValue
+	}
+	folder := strings.TrimSpace(args.Folder)
+	if folder == "" || args.UIDValidity == 0 || args.UID == 0 {
+		return rawValue
+	}
+	raw, found, err := p.plat.KVGet(ctx, phishingKVKey(mailboxID, folder, args.UIDValidity, args.UID))
+	if err != nil || !found || len(raw) == 0 {
+		return rawValue
+	}
+	var cached struct {
+		RiskLevel string `json:"risk_level"`
+		Summary   string `json:"summary"`
+		Reason    string `json:"reason"`
+	}
+	if err := json.Unmarshal(raw, &cached); err != nil {
+		return rawValue
+	}
+
+	meta := map[string]any{}
+	if len(rawValue) > 0 && strings.TrimSpace(string(rawValue)) != "null" {
+		if err := json.Unmarshal(rawValue, &meta); err != nil {
+			return rawValue
+		}
+	}
+
+	tone := "neutral"
+	switch strings.ToLower(strings.TrimSpace(cached.RiskLevel)) {
+	case "high", "critical":
+		tone = "danger"
+	case "medium", "warning":
+		tone = "warning"
+	case "low", "safe":
+		tone = "success"
+	}
+
+	badges, _ := meta["badges"].([]any)
+	if cached.RiskLevel != "" {
+		badges = append(badges, map[string]any{
+			"plugin_id": "urmail-ai",
+			"label":     "AI: " + cached.RiskLevel,
+			"tone":      tone,
+			"tooltip":   cached.Summary,
+		})
+		meta["badges"] = badges
+	}
+	if tone == "danger" || tone == "warning" {
+		banners, _ := meta["banners"].([]any)
+		msg := strings.TrimSpace(cached.Summary)
+		if msg == "" {
+			msg = strings.TrimSpace(cached.Reason)
+		}
+		if msg != "" {
+			banners = append(banners, map[string]any{
+				"plugin_id": "urmail-ai",
+				"title":     "AI Phishing Check",
+				"message":   msg,
+				"tone":      tone,
+			})
+			meta["banners"] = banners
+		}
+	}
+
+	out, err := json.Marshal(meta)
+	if err != nil {
+		return rawValue
+	}
+	return out
+}
+
 func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
 	mailboxID, ok := mailboxIDFromHeader(req.Headers)
 	if !ok || mailboxID <= 0 {

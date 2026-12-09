@@ -41,32 +41,49 @@ func TestManifestValid(t *testing.T) {
 		Version       string `json:"version"`
 		Kind          string `json:"kind"`
 		Publisher     string `json:"publisher"`
-		I18n          map[string]struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			Readme      string `json:"readme"`
+		Compatibility *struct {
+			HostABI       string `json:"host_abi"`
+			HostAPI       string `json:"host_api"`
+			CoreSDK       string `json:"core_sdk"`
+			UrmailVersion string `json:"urmail_version"`
+			TestedUpTo    string `json:"tested_up_to"`
+		} `json:"compatibility"`
+		I18n *struct {
+			Textdomain string `json:"textdomain"`
+			LocalesDir string `json:"locales_dir"`
 		} `json:"i18n"`
-		Wasm          *struct {
+		Wasm *struct {
 			MemoryMaxMB   int `json:"memory_max_mb"`
 			CallTimeoutMS int `json:"call_timeout_ms"`
 			MaxInstances  int `json:"max_instances"`
 		} `json:"wasm"`
-		NavPlacement string `json:"nav_placement"`
-		HomeWidgets  []struct {
-			ID             string          `json:"id"`
-			DefaultEnabled bool            `json:"default_enabled"`
-			ConfigSchema   json.RawMessage `json:"config_schema"`
-		} `json:"home_widgets"`
+		BackendHooks []struct {
+			Hook     string `json:"hook"`
+			Type     string `json:"type"`
+			Priority int    `json:"priority"`
+		} `json:"backend_hooks"`
+		Frontend *struct {
+			Entry       string   `json:"entry"`
+			Stylesheets []string `json:"stylesheets"`
+			RenderMode  string   `json:"render_mode"`
+		} `json:"frontend"`
+		UISlots        json.RawMessage `json:"ui_slots"`
+		NavPlacement   string          `json:"nav_placement"`
+		CommandActions json.RawMessage `json:"command_actions"`
+		HomeWidgets    json.RawMessage `json:"home_widgets"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatalf("unmarshal manifest.json: %v", err)
 	}
 
+	if m.SchemaVersion != 4 {
+		t.Fatalf("manifest.schema_version = %d, want 4", m.SchemaVersion)
+	}
 	if m.ID != "urmail-ai" {
 		t.Fatalf("manifest.id = %q, want %q", m.ID, "urmail-ai")
 	}
-	if m.Version == "" {
-		t.Fatal("manifest.version must be non-empty")
+	if m.Version != "3.0.0" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "3.0.0")
 	}
 	if m.Kind != "plugin" {
 		t.Fatalf("manifest.kind = %q, want %q", m.Kind, "plugin")
@@ -77,23 +94,23 @@ func TestManifestValid(t *testing.T) {
 	if m.Name == "" {
 		t.Fatal("manifest.name must be non-empty")
 	}
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^2.0.0" || m.Compatibility.HostABI != "^2.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "1.2.0" {
+		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
+	}
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
 	}
-	if m.Version != "2.2.1" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.2.1")
+	if m.I18n == nil || m.I18n.Textdomain != "plugin:urmail-ai" || m.I18n.LocalesDir != "i18n" {
+		t.Fatalf("unexpected i18n config: %+v", m.I18n)
 	}
-	for _, loc := range []string{"zh-CN", "en"} {
-		meta, ok := m.I18n[loc]
-		if !ok || meta.Name == "" || meta.Description == "" || meta.Readme == "" {
-			t.Fatalf("manifest.i18n[%q] incomplete: %+v", loc, meta)
-		}
+	if len(m.BackendHooks) == 0 || m.BackendHooks[0].Hook != "mail.message.render_meta" || m.BackendHooks[0].Type != "filter" || m.BackendHooks[0].Priority != 20 {
+		t.Fatalf("unexpected backend_hooks: %+v", m.BackendHooks)
 	}
-	if m.NavPlacement != "settings_only" {
-		t.Fatalf("manifest.nav_placement = %q, want %q", m.NavPlacement, "settings_only")
+	if m.Frontend == nil || m.Frontend.Entry != "dist/index.mjs" || m.Frontend.RenderMode != "esm" {
+		t.Fatalf("unexpected frontend config: %+v", m.Frontend)
 	}
-	if len(m.HomeWidgets) == 0 || m.HomeWidgets[0].ID != "ai_summary_card" || !m.HomeWidgets[0].DefaultEnabled || len(m.HomeWidgets[0].ConfigSchema) == 0 {
-		t.Fatalf("unexpected home_widgets: %+v", m.HomeWidgets)
+	if len(m.UISlots) > 0 || m.NavPlacement != "" || len(m.CommandActions) > 0 || len(m.HomeWidgets) > 0 {
+		t.Fatal("deprecated v3 fields (ui_slots/nav_placement/command_actions/home_widgets) must be removed")
 	}
 }
 

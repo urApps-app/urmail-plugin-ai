@@ -1,0 +1,10 @@
+{
+  "name": "urmail-ai-frontend",
+  "private": true,
+  "version": "3.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "../../../urmail/web/node_modules/.bin/esbuild src/index.tsx --bundle --format=esm --outfile=../dist/index.mjs --external:react --external:react-dom --external:react/jsx-runtime --external:@urmail/sdk --external:@urmail/hooks --external:@urmail/ui --external:@urmail/i18n --jsx=automatic --minify",
+    "typecheck": "../../../urmail/web/node_modules/.bin/tsc -p tsconfig.json --noEmit"
+  }
+}

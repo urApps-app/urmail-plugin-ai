@@ -13,6 +13,17 @@ import (
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
+func init() {
+	plugingo.RegisterFilter("mail.message.render_meta", func(inv plugingo.HookInvocation) plugingo.FilterResult {
+		app, err := getPlugin()
+		if err != nil {
+			return plugingo.FilterResult{Value: inv.Value}
+		}
+		out := app.RenderMetaFilter(context.Background(), inv.Context.MailboxID, inv.Value, inv.Args)
+		return plugingo.FilterResult{Value: out}
+	})
+}
+
 type sdkPlatform struct{}
 
 func (sdkPlatform) HostAPICall(_ context.Context, req aiapp.HostAPICallRequest) (aiapp.HostAPICallResponse, error) {
