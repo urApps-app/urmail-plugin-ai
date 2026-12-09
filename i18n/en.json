@@ -129,5 +129,16 @@
   "plugin.urmail_ai.ui.enter_prompt": "Please enter a prompt.",
   "plugin.urmail_ai.ui.todos_label": "Todos:",
   "plugin.urmail_ai.ui.subject_label": "Subject:",
-  "plugin.urmail_ai.ui.risk_level_label": "Risk Level:"
+  "plugin.urmail_ai.ui.risk_level_label": "Risk Level:",
+  "plugin.urmail_ai.ui.title": "AI Assistant",
+  "plugin.urmail_ai.ui.write": "AI Write",
+  "plugin.urmail_ai.ui.thinking": "Thinking...",
+  "plugin.urmail_ai.ui.insert_reply": "Insert as Reply",
+  "plugin.urmail_ai.ui.prompt_placeholder": "Describe what you want to write...",
+  "plugin.urmail_ai.ui.phishing_high": "High Phishing Risk Detected",
+  "plugin.urmail_ai.ui.phishing_medium": "Suspicious Email Warning",
+  "plugin.urmail_ai.ui.note_summarize": "Summarize",
+  "plugin.urmail_ai.ui.note_polish": "Polish",
+  "plugin.urmail_ai.ui.note_expand": "Expand",
+  "plugin.urmail_ai.ui.task_breakdown": "AI Breakdown"
 }

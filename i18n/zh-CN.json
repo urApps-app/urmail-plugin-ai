@@ -129,5 +129,16 @@
   "plugin.urmail_ai.ui.enter_prompt": "请输入提示词。",
   "plugin.urmail_ai.ui.todos_label": "待办事项：",
   "plugin.urmail_ai.ui.subject_label": "主题：",
-  "plugin.urmail_ai.ui.risk_level_label": "风险等级："
+  "plugin.urmail_ai.ui.risk_level_label": "风险等级：",
+  "plugin.urmail_ai.ui.title": "AI 助手",
+  "plugin.urmail_ai.ui.write": "AI 写作",
+  "plugin.urmail_ai.ui.thinking": "思考中...",
+  "plugin.urmail_ai.ui.insert_reply": "插入回复",
+  "plugin.urmail_ai.ui.prompt_placeholder": "描述你想撰写的内容...",
+  "plugin.urmail_ai.ui.phishing_high": "检测到高钓鱼风险",
+  "plugin.urmail_ai.ui.phishing_medium": "可疑邮件警告",
+  "plugin.urmail_ai.ui.note_summarize": "AI 总结",
+  "plugin.urmail_ai.ui.note_polish": "AI 润色",
+  "plugin.urmail_ai.ui.note_expand": "AI 扩写",
+  "plugin.urmail_ai.ui.task_breakdown": "AI 拆解"
 }
