@@ -640,11 +640,14 @@ func (p *WASMPlugin) handleMailboxAssist(ctx context.Context, req PluginHTTPRequ
 
 	var input struct {
 		Operation      string `json:"operation"`
+		Action         string `json:"action"`
 		Subject        string `json:"subject"`
 		Body           string `json:"body"`
+		Text           string `json:"text"`
 		From           string `json:"from"`
 		Draft          string `json:"draft"`
 		Instruction    string `json:"instruction"`
+		Prompt         string `json:"prompt"`
 		TargetLanguage string `json:"target_language"`
 		LengthLimit    int    `json:"length_limit"`
 		Folder         string `json:"folder"`
@@ -654,6 +657,35 @@ func (p *WASMPlugin) handleMailboxAssist(ctx context.Context, req PluginHTTPRequ
 	}
 	if err := decodeRequestJSON(req.BodyB64, &input); err != nil {
 		return jsonError(400, "INVALID_PARAMS", "invalid json")
+	}
+
+	if input.Body == "" && input.Text != "" {
+		input.Body = input.Text
+	}
+	if input.Instruction == "" && input.Prompt != "" {
+		input.Instruction = input.Prompt
+	}
+	if input.Operation == "" && input.Action != "" {
+		switch input.Action {
+		case "draft":
+			input.Operation = "draft_new"
+		case "summarize_note":
+			input.Operation = "summarize"
+		case "polish_note":
+			input.Operation = "polish"
+			if input.Draft == "" {
+				input.Draft = input.Body
+			}
+		case "expand_note":
+			input.Operation = "custom"
+			if input.Instruction == "" {
+				input.Instruction = "Expand and elaborate on the following note content clearly."
+			}
+		case "breakdown_task", "extract_tasks":
+			input.Operation = "todos"
+		default:
+			input.Operation = input.Action
+		}
 	}
 
 	if !isOperationAllowed(cfg, input.Operation) {

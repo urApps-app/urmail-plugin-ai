@@ -80,8 +80,8 @@ func TestManifestValid(t *testing.T) {
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
 	}
-	if m.Version != "2.1.1" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.1.1")
+	if m.Version != "2.2.0" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.2.0")
 	}
 	for _, loc := range []string{"zh-CN", "en"} {
 		meta, ok := m.I18n[loc]
@@ -89,8 +89,8 @@ func TestManifestValid(t *testing.T) {
 			t.Fatalf("manifest.i18n[%q] incomplete: %+v", loc, meta)
 		}
 	}
-	if m.NavPlacement != "more" {
-		t.Fatalf("manifest.nav_placement = %q, want %q", m.NavPlacement, "more")
+	if m.NavPlacement != "settings_only" {
+		t.Fatalf("manifest.nav_placement = %q, want %q", m.NavPlacement, "settings_only")
 	}
 	if len(m.HomeWidgets) == 0 || m.HomeWidgets[0].ID != "ai_summary_card" || !m.HomeWidgets[0].DefaultEnabled || len(m.HomeWidgets[0].ConfigSchema) == 0 {
 		t.Fatalf("unexpected home_widgets: %+v", m.HomeWidgets)

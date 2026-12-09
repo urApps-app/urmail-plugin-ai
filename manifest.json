@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "i18n": {
@@ -59,46 +59,6 @@
   "hooks": [],
   "ui_slots": [
     {
-      "id": "ai_app",
-      "slot": "workspace.app@1",
-      "kind": "iframe_panel",
-      "label_key": "plugin.ai.slot.app",
-      "title_key": "plugin.ai.slot.app_title",
-      "icon": "sparkles",
-      "path": "ui/index.html?slot=app",
-      "sandbox": ["allow-scripts"]
-    },
-    {
-      "id": "ai_message_toolbar",
-      "slot": "workspace.mail.message.toolbar@1",
-      "kind": "iframe_panel",
-      "label_key": "plugin.ai.slot.message_toolbar",
-      "title_key": "plugin.ai.slot.message_toolbar_title",
-      "icon": "sparkles",
-      "path": "ui/index.html?slot=message.toolbar",
-      "sandbox": ["allow-scripts"]
-    },
-    {
-      "id": "ai_phishing_banner",
-      "slot": "workspace.mail.message.banner@1",
-      "kind": "iframe_panel",
-      "label_key": "plugin.ai.slot.message_banner",
-      "title_key": "plugin.ai.slot.message_banner_title",
-      "icon": "sparkles",
-      "path": "ui/index.html?slot=message.banner",
-      "sandbox": ["allow-scripts"]
-    },
-    {
-      "id": "ai_compose_toolbar",
-      "slot": "workspace.mail.compose.toolbar@1",
-      "kind": "iframe_panel",
-      "label_key": "plugin.ai.slot.compose_toolbar",
-      "title_key": "plugin.ai.slot.compose_toolbar_title",
-      "icon": "sparkles",
-      "path": "ui/index.html?slot=compose.toolbar",
-      "sandbox": ["allow-scripts"]
-    },
-    {
       "id": "ai_settings_nav",
       "slot": "workspace.settings.nav@1",
       "kind": "iframe_panel",
@@ -116,7 +76,7 @@
       "keywords": ["ai", "compose", "draft", "write"],
       "icon": "sparkles",
       "action": "navigate",
-      "route": "/workspace/apps/urmail-ai"
+      "route": "/workspace/mail"
     },
     {
       "id": "ai_settings",
@@ -127,7 +87,7 @@
       "route": "/workspace/settings?tab=plugin:urmail-ai"
     }
   ],
-  "nav_placement": "more",
+  "nav_placement": "settings_only",
   "home_widgets": [
     {
       "id": "ai_summary_card",
