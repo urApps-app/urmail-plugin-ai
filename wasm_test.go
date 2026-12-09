@@ -82,8 +82,8 @@ func TestManifestValid(t *testing.T) {
 	if m.ID != "urmail-ai" {
 		t.Fatalf("manifest.id = %q, want %q", m.ID, "urmail-ai")
 	}
-	if m.Version != "3.0.0" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "3.0.0")
+	if m.Version != "3.0.1" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "3.0.1")
 	}
 	if m.Kind != "plugin" {
 		t.Fatalf("manifest.kind = %q, want %q", m.Kind, "plugin")

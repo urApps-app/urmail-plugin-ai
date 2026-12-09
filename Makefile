@@ -7,9 +7,10 @@ STAGE_DIR := dist/stage
 
 build-frontend:
 	mkdir -p dist
-	$(ESBUILD) frontend/src/index.tsx --bundle --format=esm --outfile=dist/index.mjs \
-		--external:react --external:react-dom --external:react/jsx-runtime \
-		--external:@urmail/sdk --external:@urmail/hooks --external:@urmail/ui --external:@urmail/i18n --jsx=automatic --minify
+	@if [ ! -d ../../urmail/web/node_modules/esbuild ] && [ ! -d frontend/node_modules/esbuild ] && [ ! -d node_modules/esbuild ]; then \
+		npm install --no-save --no-package-lock --prefix frontend esbuild; \
+	fi
+	node frontend/build-esm.mjs
 
 build: build-frontend
 	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o plugin.wasm .

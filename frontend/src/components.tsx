@@ -503,3 +503,87 @@ export function CommandPaletteActions({
     </div>
   );
 }
+
+export function AiAppPanel({ ctx }: { ctx: UrMailPluginContext }) {
+  const [data, setData] = useState<WidgetData | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    ctx.api
+      .get<WidgetData>(`${RPC_BASE}/widget`)
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .catch(() => {
+        // Ignore initial widget load error
+      });
+    return () => {
+      active = false;
+    };
+  }, [ctx]);
+
+  return (
+    <div className="space-y-6 p-4 md:p-6 max-w-4xl">
+      <Card className="border-[var(--um-border)] bg-[var(--um-ext-urmail-ai-surface,var(--um-surface))]">
+        <CardHeader className="flex flex-row items-start justify-between gap-4">
+          <div className="space-y-1">
+            <CardTitle className="text-lg">
+              {ctx.i18n.t("plugin.ai.slot.app_title", "AI Workspace Assistant")}
+            </CardTitle>
+            <p className="text-sm text-[var(--um-ink-secondary)]">
+              {ctx.i18n.t(
+                "plugin.urmail-ai.description",
+                "Privacy-first AI assistant for email reading, writing, and phishing analysis.",
+              )}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => ctx.router.navigate("/workspace/mail")}
+          >
+            {ctx.i18n.t("plugin.urmail-ai.widget.action.open_mail", "Open Mail")}
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-4 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="rounded-md border border-[var(--um-border)] bg-[var(--um-bg-ground)] p-3">
+              <div className="text-xs text-[var(--um-ink-secondary)]">
+                {ctx.i18n.t("plugin.urmail_ai.ui.active_provider_model", "Active Provider / Model")}
+              </div>
+              <div className="mt-1 font-medium">
+                {data?.provider || data?.model
+                  ? `${data?.provider ?? "openai"} · ${data?.model ?? "default"}`
+                  : ctx.i18n.t("plugin.urmail_ai.ui.unconfigured", "Unconfigured")}
+              </div>
+            </div>
+            <div className="rounded-md border border-[var(--um-border)] bg-[var(--um-bg-ground)] p-3">
+              <div className="text-xs text-[var(--um-ink-secondary)]">
+                {ctx.i18n.t("plugin.urmail-ai.widget.quota_subtitle", "Today's AI calls")}
+              </div>
+              <div className="mt-1 font-medium">
+                {data?.daily_call_limit
+                  ? `${data.calls_today ?? 0} / ${data.daily_call_limit}`
+                  : `${data?.calls_today ?? 0}`}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Badge variant="secondary">
+              {ctx.i18n.t("plugin.urmail-ai.widget.item.summarize", "Reading & Summarize")}
+            </Badge>
+            <Badge variant="secondary">
+              {ctx.i18n.t("plugin.urmail-ai.widget.item.draft", "Writing & Drafts")}
+            </Badge>
+            <Badge variant="secondary">
+              {ctx.i18n.t("plugin.urmail-ai.widget.item.phishing", "Phishing Analysis")}
+            </Badge>
+          </div>
+        </CardContent>
+      </Card>
+
+      <SettingsTabPanel ctx={ctx} />
+    </div>
+  );
+}

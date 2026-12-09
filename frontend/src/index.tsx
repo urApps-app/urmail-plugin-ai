@@ -1,6 +1,7 @@
 import React from "react";
 import type { UrMailPluginContext } from "@urmail/sdk";
 import {
+  AiAppPanel,
   ComposeToolbarButton,
   CommandPaletteActions,
   HomeWidgetCard,
@@ -93,6 +94,12 @@ export default {
         id: "urmail-ai-command-actions",
         priority: 20,
         render: (regionCtx) => <CommandPaletteActions ctx={ctx} regionCtx={regionCtx} />,
+      }),
+
+      ctx.regions.register("workspace.app.urmail-ai", {
+        id: "urmail-ai-app",
+        priority: 20,
+        render: () => <AiAppPanel ctx={ctx} />,
       }),
     );
   },
