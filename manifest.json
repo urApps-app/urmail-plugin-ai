@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "i18n": {
@@ -160,7 +160,19 @@
         "id": "byok",
         "title": "Personal API Key (BYOK)",
         "title_key": "plugin.urmail-ai.user_section.byok",
-        "fields": ["use_custom", "provider", "endpoint", "model", "api_key"]
+        "fields": ["use_custom", "provider", "endpoint", "model", "api_key"],
+        "x-actions": [
+          {
+            "id": "allow_cloud_ai",
+            "label": "Allow Cloud AI",
+            "label_key": "plugin.urmail_ai.ui.allow_cloud_ai",
+            "method": "POST",
+            "rpc_path": "/consent",
+            "body": { "allow_cloud": true },
+            "variant": "outline",
+            "refresh": true
+          }
+        ]
       }
     ],
     "properties": {
@@ -175,6 +187,12 @@
         "title": "Provider",
         "title_key": "plugin.urmail-ai.user_config.provider.title",
         "enum": ["openai", "anthropic", "azure", "ollama"],
+        "x-enum-label-keys": {
+          "openai": "plugin.urmail-ai.provider.openai",
+          "anthropic": "plugin.urmail-ai.provider.anthropic",
+          "azure": "plugin.urmail-ai.provider.azure",
+          "ollama": "plugin.urmail-ai.provider.ollama"
+        },
         "default": "openai",
         "x-visible-when": { "field": "use_custom", "equals": true }
       },
@@ -196,6 +214,7 @@
         "type": "string",
         "title": "API Key",
         "title_key": "plugin.urmail-ai.user_config.api_key.title",
+        "placeholder_key": "plugin.urmail-ai.user_config.api_key.placeholder",
         "format": "password",
         "x-visible-when": { "field": "use_custom", "equals": true }
       }

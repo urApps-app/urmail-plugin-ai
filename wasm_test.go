@@ -80,8 +80,8 @@ func TestManifestValid(t *testing.T) {
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
 	}
-	if m.Version != "2.1.0" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.1.0")
+	if m.Version != "2.1.1" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "2.1.1")
 	}
 	for _, loc := range []string{"zh-CN", "en"} {
 		meta, ok := m.I18n[loc]
