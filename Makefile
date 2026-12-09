@@ -1,11 +1,15 @@
 URMAILCTL ?= ../../urmail/bin/urmailctl
+ESBUILD ?= $(shell if [ -x ../../urmail/web/node_modules/.bin/esbuild ]; then echo ../../urmail/web/node_modules/.bin/esbuild; else echo npx --yes esbuild; fi)
 SIGNING_KEY ?= $(HOME)/.urmail/official-signing.key
 STAGE_DIR := dist/stage
 
 .PHONY: build build-frontend test pack clean
 
 build-frontend:
-	cd frontend && npm run build
+	mkdir -p dist
+	$(ESBUILD) frontend/src/index.tsx --bundle --format=esm --outfile=dist/index.mjs \
+		--external:react --external:react-dom --external:react/jsx-runtime \
+		--external:@urmail/sdk --external:@urmail/hooks --external:@urmail/ui --external:@urmail/i18n --jsx=automatic --minify
 
 build: build-frontend
 	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o plugin.wasm .
