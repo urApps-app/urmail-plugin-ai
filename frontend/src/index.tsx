@@ -18,32 +18,10 @@ export default {
   id: "urmail-ai",
   register(ctx: UrMailPluginContext) {
     if (typeof document !== "undefined" && document.documentElement.lang) {
-      void ctx.i18n.load(document.documentElement.lang);
+      void ctx.i18n.load(document.documentElement.lang).catch(() => {});
     }
 
     cleanups.push(
-      ctx.hooks.addFilter("theme.config.plugins", (config: Record<string, unknown> = {}) => {
-        const tokens = (config.tokens ?? {}) as Record<string, Record<string, string>>;
-        return {
-          ...config,
-          tokens: {
-            ...tokens,
-            light: {
-              "--um-ext-urmail-ai-accent": "#6366f1",
-              "--um-ext-urmail-ai-surface": "#f8fafc",
-              "--um-ext-urmail-ai-sidebar-width": "18rem",
-              ...(tokens.light ?? {}),
-            },
-            dark: {
-              "--um-ext-urmail-ai-accent": "#818cf8",
-              "--um-ext-urmail-ai-surface": "#1e293b",
-              "--um-ext-urmail-ai-sidebar-width": "18rem",
-              ...(tokens.dark ?? {}),
-            },
-          },
-        };
-      }),
-
       ctx.regions.register("workspace.mail.reading.sidebar", {
         id: "urmail-ai-reading-sidebar",
         priority: 20,

@@ -14,14 +14,25 @@ import (
 )
 
 func init() {
-	plugingo.RegisterFilter("mail.message.render_meta", func(inv plugingo.HookInvocation) plugingo.FilterResult {
-		app, err := getPlugin()
-		if err != nil {
-			return plugingo.FilterResult{Value: inv.Value}
+	plugingo.RegisterFilter("mail.message.render_meta", renderMetaFilter)
+}
+
+// renderMetaFilter is the on_filter handler for mail.message.render_meta. It is
+// declared fail-open and non-security-critical, so on any failure (including a
+// panic) it hands the incoming value back unchanged instead of crashing the
+// instance.
+func renderMetaFilter(inv plugingo.HookInvocation) (res plugingo.FilterResult) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = plugingo.FilterResult{Value: inv.Value}
 		}
-		out := app.RenderMetaFilter(context.Background(), inv.Context.MailboxID, inv.Value, inv.Args)
-		return plugingo.FilterResult{Value: out}
-	})
+	}()
+	app, err := getPlugin()
+	if err != nil {
+		return plugingo.FilterResult{Value: inv.Value}
+	}
+	out := app.RenderMetaFilter(context.Background(), inv.Context.MailboxID, inv.Value, inv.Args)
+	return plugingo.FilterResult{Value: out}
 }
 
 type sdkPlatform struct{}
@@ -174,6 +185,11 @@ func handleHTTP() (rc int32) {
 
 //go:wasmexport on_event
 func onEvent() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.EventResponse{OK: false, Error: "internal panic"})
+		}
+	}()
 	return plugingo.OutputJSON(plugingo.EventResponse{OK: true})
 }
 
@@ -202,12 +218,22 @@ func onAction() (rc int32) {
 }
 
 //go:wasmexport on_tick
-func onTick() int32 {
+func onTick() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.TickResponse{OK: false, Error: "internal panic"})
+		}
+	}()
 	return plugingo.OutputJSON(plugingo.TickResponse{OK: true})
 }
 
 //go:wasmexport on_config_changed
-func onConfigChanged() int32 {
+func onConfigChanged() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(plugingo.StatusResponse{OK: false, Error: "internal panic"})
+		}
+	}()
 	if app, err := getPlugin(); err == nil {
 		app.InvalidateConfig()
 	}

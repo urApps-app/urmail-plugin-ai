@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "3.0.4",
+  "version": "3.1.0",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "i18n": {
@@ -16,12 +16,12 @@
     "host_api": "^1.0.0",
     "core_sdk": "^2.0.0",
     "urmail_version": ">=1.0.0 <2.0.0",
-    "tested_up_to": "1.2.0"
+    "tested_up_to": "1.2.0",
+    "ui_contract": 1
   },
   "wasm": {
     "memory_max_mb": 64,
     "call_timeout_ms": 60000,
-    "tick_timeout_ms": 10000,
     "max_instances": 8
   },
   "host_capabilities": [
@@ -29,15 +29,9 @@
     "core:kv@1",
     "net:http@1"
   ],
-  "scopes": [],
-  "account_linking": false,
-  "delegated_scopes": [],
-  "events": [],
-  "routes": [],
   "allowed_hosts": [
     "*"
   ],
-  "ticks": [],
   "actions": [
     {
       "id": "test",
@@ -45,17 +39,17 @@
       "kind": "primary"
     }
   ],
-  "hooks": [],
   "backend_hooks": [
     {
       "hook": "mail.message.render_meta",
       "type": "filter",
-      "priority": 20
+      "priority": 20,
+      "timeout_ms": 500,
+      "fail_policy": "fail-open"
     }
   ],
   "frontend": {
     "entry": "dist/index.mjs",
-    "stylesheets": [],
     "render_mode": "esm"
   },
   "user_settings_schema": {

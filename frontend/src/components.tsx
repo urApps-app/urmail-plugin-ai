@@ -111,7 +111,7 @@ export function ReadingSidebarPanel({
   }
 
   return (
-    <Card className="border-[var(--um-border)] bg-[var(--um-ext-urmail-ai-surface,var(--um-surface))]">
+    <Card className="border-[var(--um-border)] bg-[var(--um-surface)]">
       <CardHeader className="pb-2">
         <CardTitle className="text-sm font-medium flex items-center justify-between">
           <span>{ctx.i18n.t("plugin.ai.slot.message_toolbar_title", "AI Mail Assistant")}</span>
@@ -144,7 +144,7 @@ export function ReadingSidebarPanel({
         {loading && <div className="text-[var(--um-ink-secondary)]">{ctx.i18n.t("plugin.urmail_ai.ui.running", "Running...")}</div>}
         {error && <div className="text-red-500">{error}</div>}
         {output && (
-          <div className="rounded border border-[var(--um-border)] bg-[var(--um-bg-ground)] p-2 whitespace-pre-wrap">
+          <div className="rounded border border-[var(--um-border)] bg-[var(--um-ground)] p-2 whitespace-pre-wrap">
             {output}
           </div>
         )}
@@ -228,6 +228,8 @@ export function ComposeToolbarButton({
       if (text && typeof regionCtx.appendBody === "function") {
         (regionCtx.appendBody as (t: string) => void)(text);
       }
+    } catch {
+      // The toolbar has no error surface; leave the draft untouched.
     } finally {
       setBusy(false);
     }
@@ -333,13 +335,15 @@ export function HomeWidgetCard({ ctx }: { ctx: UrMailPluginContext }) {
         instruction: prompt.trim(),
       });
       setReply(extractText(res));
+    } catch (err) {
+      setReply(err instanceof Error ? err.message : ctx.i18n.t("plugin.urmail_ai.ui.error", "Error"));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Card className="border-[var(--um-border)] bg-[var(--um-ext-urmail-ai-surface,var(--um-surface))]">
+    <Card className="border-[var(--um-border)] bg-[var(--um-surface)]">
       <CardHeader className="pb-2 flex flex-row items-center justify-between">
         <CardTitle className="text-sm font-medium">
           {ctx.i18n.t("plugin.urmail-ai.widget.title", "AI Assistant")}
@@ -367,7 +371,7 @@ export function HomeWidgetCard({ ctx }: { ctx: UrMailPluginContext }) {
           </Button>
         </form>
         {reply && (
-          <div className="rounded border border-[var(--um-border)] bg-[var(--um-bg-ground)] p-2 whitespace-pre-wrap">
+          <div className="rounded border border-[var(--um-border)] bg-[var(--um-ground)] p-2 whitespace-pre-wrap">
             {reply}
           </div>
         )}
@@ -430,15 +434,21 @@ export function SettingsTabPanel({ ctx }: { ctx: UrMailPluginContext }) {
       });
       setApiKey("");
       setStatus(ctx.i18n.t("plugin.urmail_ai.settings_saved", "AI settings saved"));
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : ctx.i18n.t("plugin.urmail_ai.ui.error", "Error"));
     } finally {
       setSaving(false);
     }
   }
 
   async function grantConsent() {
-    await ctx.api.post(`${RPC_BASE}/consent`, { allow_cloud: true });
-    setSettings((prev) => ({ ...prev, cloud_consented: true, cloud_consent_required: false }));
-    setStatus(ctx.i18n.t("plugin.urmail_ai.consent_recorded", "Cloud AI consent recorded"));
+    try {
+      await ctx.api.post(`${RPC_BASE}/consent`, { allow_cloud: true });
+      setSettings((prev) => ({ ...prev, cloud_consented: true, cloud_consent_required: false }));
+      setStatus(ctx.i18n.t("plugin.urmail_ai.consent_recorded", "Cloud AI consent recorded"));
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : ctx.i18n.t("plugin.urmail_ai.ui.error", "Error"));
+    }
   }
 
   return (
@@ -538,7 +548,7 @@ export function CommandPaletteActions({
         <button
           key={item.id}
           type="button"
-          className="w-full text-left px-2.5 py-1.5 rounded text-xs hover:bg-[var(--um-surface-hover,var(--um-surface))]"
+          className="w-full text-left px-2.5 py-1.5 rounded text-xs hover:bg-[var(--um-row-hover)]"
           onClick={() => {
             close();
             ctx.router.navigate(item.route);
@@ -571,7 +581,7 @@ export function AiAppPanel({ ctx }: { ctx: UrMailPluginContext }) {
 
   return (
     <div className="space-y-6 p-4 md:p-6 max-w-4xl">
-      <Card className="border-[var(--um-border)] bg-[var(--um-ext-urmail-ai-surface,var(--um-surface))]">
+      <Card className="border-[var(--um-border)] bg-[var(--um-surface)]">
         <CardHeader className="flex flex-row items-start justify-between gap-4">
           <div className="space-y-1">
             <CardTitle className="text-lg">
@@ -595,7 +605,7 @@ export function AiAppPanel({ ctx }: { ctx: UrMailPluginContext }) {
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-md border border-[var(--um-border)] bg-[var(--um-bg-ground)] p-3">
+            <div className="rounded-md border border-[var(--um-border)] bg-[var(--um-ground)] p-3">
               <div className="text-xs text-[var(--um-ink-secondary)]">
                 {ctx.i18n.t("plugin.urmail_ai.ui.active_provider_model", "Active Provider / Model")}
               </div>
@@ -605,7 +615,7 @@ export function AiAppPanel({ ctx }: { ctx: UrMailPluginContext }) {
                   : ctx.i18n.t("plugin.urmail_ai.ui.unconfigured", "Unconfigured")}
               </div>
             </div>
-            <div className="rounded-md border border-[var(--um-border)] bg-[var(--um-bg-ground)] p-3">
+            <div className="rounded-md border border-[var(--um-border)] bg-[var(--um-ground)] p-3">
               <div className="text-xs text-[var(--um-ink-secondary)]">
                 {ctx.i18n.t("plugin.urmail-ai.widget.quota_subtitle", "Today's AI calls")}
               </div>

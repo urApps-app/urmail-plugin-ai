@@ -156,10 +156,23 @@ func (p *WASMPlugin) loadConfig(ctx context.Context) (PluginConfig, error) {
 	return cfg, nil
 }
 
+// logPanic records that a panic was converted into a controlled error. The
+// panic value is deliberately not logged: it may embed request data.
+func (p *WASMPlugin) logPanic(op string) {
+	defer func() { _ = recover() }()
+	p.plat.Log("error", "urmail-ai recovered from panic", map[string]any{"op": op})
+}
+
 // HandleAction handles console management actions (such as "test").
-func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) ActionResponse {
-	if req.ActionID != "test" {
-		return ActionResponse{OK: false, Error: "unknown action: " + req.ActionID}
+func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) (resp ActionResponse) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logPanic("action")
+			resp = ActionResponse{OK: false, Error: "internal error"}
+		}
+	}()
+	if len(req.ActionID) > 64 || req.ActionID != "test" {
+		return ActionResponse{OK: false, Error: "unknown action"}
 	}
 	cfg, err := p.loadConfig(ctx)
 	if err != nil {
@@ -172,7 +185,7 @@ func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) Action
 		APIKey:   cfg.APIKey,
 	})
 	if err != nil {
-		return ActionResponse{OK: false, Error: err.Error()}
+		return ActionResponse{OK: false, Error: truncateRunes(err.Error(), 300)}
 	}
 	data, _ := json.Marshal(map[string]any{"models": models, "provider": cfg.Provider})
 	return ActionResponse{
@@ -183,7 +196,21 @@ func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) Action
 }
 
 // HandleHTTP dispatches internal HTTP calls from core proxy / gateway.
-func (p *WASMPlugin) HandleHTTP(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
+func (p *WASMPlugin) HandleHTTP(ctx context.Context, req PluginHTTPRequest) (resp PluginHTTPResponse) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logPanic("handle_http")
+			resp = jsonError(500, "INTERNAL_ERROR", "internal error")
+		}
+	}()
+	if msg, ok := validateRequestEnvelope(req); !ok {
+		status := 400
+		if len(req.BodyB64) > maxRequestBodyB64 {
+			status = 413
+		}
+		return jsonError(status, "INVALID_PARAMS", msg)
+	}
+	req.Method = strings.ToUpper(strings.TrimSpace(req.Method))
 	route := normalizeAIRoutePath(req.Path)
 	switch {
 	case req.Method == http.MethodGet && route == "/target":
@@ -266,6 +293,9 @@ func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest)
 	}
 	var wcfg widgetConfig
 	if rawCfg := strings.TrimSpace(parseRequestQuery(req).Get("config")); rawCfg != "" {
+		if len(rawCfg) > maxWidgetConfig {
+			return jsonError(400, "INVALID_PARAMS", "widget config too large")
+		}
 		if err := json.Unmarshal([]byte(rawCfg), &wcfg); err != nil {
 			return jsonError(400, "INVALID_PARAMS", "invalid widget config json")
 		}
@@ -538,6 +568,9 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 	if err := decodeRequestJSON(req.BodyB64, &incoming); err != nil {
 		return jsonError(400, "INVALID_PARAMS", "invalid json")
 	}
+	if msg := validateUserAIConfigFields(incoming); msg != "" {
+		return jsonError(400, "INVALID_PARAMS", msg)
+	}
 	if incoming.UseCustom && cfg.PersonalBYOKMode == "disabled" {
 		return jsonError(403, "AI_PERSONAL_BYOK_DISABLED", "personal BYOK is disabled")
 	}
@@ -614,6 +647,9 @@ func (p *WASMPlugin) handleMailboxModels(ctx context.Context, req PluginHTTPRequ
 		APIKey   string `json:"api_key"`
 	}
 	_ = decodeRequestJSON(req.BodyB64, &body)
+	if msg := validateUserAIConfigFields(userAIConfig{Provider: body.Provider, Endpoint: body.Endpoint, Model: body.Model, APIKey: body.APIKey}); msg != "" {
+		return jsonError(400, "INVALID_PARAMS", msg)
+	}
 
 	var pCfg providerConfig
 	if strings.TrimSpace(body.Endpoint) != "" {
@@ -831,11 +867,11 @@ func (p *WASMPlugin) handleGetPhishing(ctx context.Context, req PluginHTTPReques
 	if !ok {
 		return jsonError(401, "MAILBOX_AUTHORIZATION_DENIED", "missing mailbox id")
 	}
-	params, _ := url.ParseQuery(req.Query)
+	params := parseRequestQuery(req)
 	folder := strings.TrimSpace(params.Get("folder"))
 	uidValidity64, _ := strconv.ParseUint(params.Get("uid_validity"), 10, 32)
 	uid64, _ := strconv.ParseUint(params.Get("uid"), 10, 32)
-	if folder == "" || uidValidity64 == 0 || uid64 == 0 {
+	if folder == "" || len(folder) > maxFolderLen || uidValidity64 == 0 || uid64 == 0 {
 		return jsonError(400, "INVALID_PARAMS", "missing folder, uid_validity, or uid")
 	}
 	raw, found, err := p.plat.KVGet(ctx, phishingKVKey(mailboxID, folder, uint32(uidValidity64), uint32(uid64)))
@@ -847,8 +883,14 @@ func (p *WASMPlugin) handleGetPhishing(ctx context.Context, req PluginHTTPReques
 
 // RenderMetaFilter enriches mail.message.render_meta filter values with cached
 // AI phishing/safety metadata when available for the target message.
-func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawValue, rawArgs json.RawMessage) json.RawMessage {
-	if mailboxID <= 0 || len(rawArgs) == 0 {
+func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawValue, rawArgs json.RawMessage) (out json.RawMessage) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.logPanic("render_meta")
+			out = rawValue
+		}
+	}()
+	if mailboxID <= 0 || len(rawArgs) == 0 || len(rawArgs) > maxFilterPayload || len(rawValue) > maxFilterPayload {
 		return rawValue
 	}
 	var args struct {
@@ -860,7 +902,7 @@ func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawV
 		return rawValue
 	}
 	folder := strings.TrimSpace(args.Folder)
-	if folder == "" || args.UIDValidity == 0 || args.UID == 0 {
+	if folder == "" || len(folder) > maxFolderLen || args.UIDValidity == 0 || args.UID == 0 {
 		return rawValue
 	}
 	raw, found, err := p.plat.KVGet(ctx, phishingKVKey(mailboxID, folder, args.UIDValidity, args.UID))
@@ -877,6 +919,7 @@ func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawV
 		return rawValue
 	}
 
+	cached.RiskLevel = truncateRunes(cached.RiskLevel, maxBadgeLabelRune)
 	msg := strings.TrimSpace(cached.Summary)
 	if msg == "" {
 		msg = strings.TrimSpace(cached.Reason)
@@ -890,6 +933,7 @@ func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawV
 		}
 		msg = strings.Join(parts, "; ")
 	}
+	msg = truncateRunes(msg, maxBadgeMessageRune)
 
 	meta := map[string]any{}
 	if len(rawValue) > 0 && strings.TrimSpace(string(rawValue)) != "null" {
@@ -931,11 +975,11 @@ func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawV
 		}
 	}
 
-	out, err := json.Marshal(meta)
+	encoded, err := json.Marshal(meta)
 	if err != nil {
 		return rawValue
 	}
-	return out
+	return encoded
 }
 
 func (p *WASMPlugin) handlePluginSummarize(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
@@ -1186,6 +1230,9 @@ func decodeRequestJSON(bodyB64 string, dst any) error {
 	if bodyB64 == "" {
 		return errors.New("empty body")
 	}
+	if len(bodyB64) > maxRequestBodyB64 {
+		return errors.New("request body too large")
+	}
 	raw, err := base64.StdEncoding.DecodeString(bodyB64)
 	if err != nil {
 		return err
@@ -1193,16 +1240,23 @@ func decodeRequestJSON(bodyB64 string, dst any) error {
 	return json.Unmarshal(raw, dst)
 }
 
+// mapProviderError converts provider failures into stable, user-safe API
+// errors. Upstream error text (host errors, response bodies) is never echoed to
+// callers because it may embed endpoint URLs or credentials.
 func mapProviderError(err error) PluginHTTPResponse {
 	switch {
-	case errors.Is(err, errProviderDisabled), errors.Is(err, errProviderUnauth):
-		return jsonError(403, "AI_DISABLED", err.Error())
+	case errors.Is(err, errProviderDisabled):
+		return jsonError(403, "AI_DISABLED", errProviderDisabled.Error())
+	case errors.Is(err, errProviderUnauth):
+		return jsonError(403, "AI_DISABLED", errProviderUnauth.Error())
 	case errors.Is(err, errProviderRateLimit):
-		return jsonError(429, "AI_RATE_LIMITED", err.Error())
+		return jsonError(429, "AI_RATE_LIMITED", errProviderRateLimit.Error())
 	case errors.Is(err, errInvalidRequest):
-		return jsonError(400, "INVALID_PARAMS", err.Error())
+		return jsonError(400, "INVALID_PARAMS", errInvalidRequest.Error())
+	case errors.Is(err, errInvalidResponse):
+		return jsonError(502, "AI_PROVIDER_UNREACHABLE", errInvalidResponse.Error())
 	default:
-		return jsonError(502, "AI_PROVIDER_UNREACHABLE", err.Error())
+		return jsonError(502, "AI_PROVIDER_UNREACHABLE", errProviderUnreachable.Error())
 	}
 }
 

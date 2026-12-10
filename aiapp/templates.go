@@ -71,7 +71,7 @@ func buildPromptRequest(plat Platform, in operationInput) (completionRequest, in
 		user = buildEnvelope(nil, nonce, emailContent(in))
 	case "translate":
 		version = 2
-		if strings.TrimSpace(in.TargetLanguage) == "" {
+		if strings.TrimSpace(in.TargetLanguage) == "" || !validTargetLanguage(in.TargetLanguage) {
 			return completionRequest{}, 0, errInvalidRequest
 		}
 		sys = jsonSystem("Translate the email text faithfully into the target language ("+in.TargetLanguage+"). Preserve formatting, proper nouns, numbers, currencies, dates, and technical terms accurately without modification. Also report the source language you detected.",

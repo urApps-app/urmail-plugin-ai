@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -99,6 +100,8 @@ func parseWASMExports(raw []byte) (map[string]bool, error) {
 	return exports, nil
 }
 
+var semverRE = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
+
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("manifest.json")
 	if err != nil {
@@ -118,6 +121,7 @@ func TestManifestValid(t *testing.T) {
 			CoreSDK       string `json:"core_sdk"`
 			UrmailVersion string `json:"urmail_version"`
 			TestedUpTo    string `json:"tested_up_to"`
+			UIContract    *int   `json:"ui_contract"`
 		} `json:"compatibility"`
 		I18n *struct {
 			Textdomain string `json:"textdomain"`
@@ -129,10 +133,15 @@ func TestManifestValid(t *testing.T) {
 			MaxInstances  int `json:"max_instances"`
 		} `json:"wasm"`
 		BackendHooks []struct {
-			Hook     string `json:"hook"`
-			Type     string `json:"type"`
-			Priority int    `json:"priority"`
+			Hook             string `json:"hook"`
+			Type             string `json:"type"`
+			Priority         int    `json:"priority"`
+			TimeoutMS        int    `json:"timeout_ms"`
+			FailPolicy       string `json:"fail_policy"`
+			SecurityCritical bool   `json:"security_critical"`
 		} `json:"backend_hooks"`
+		Hooks    []json.RawMessage `json:"hooks"`
+		Routes   []json.RawMessage `json:"routes"`
 		Frontend *struct {
 			Entry       string   `json:"entry"`
 			Stylesheets []string `json:"stylesheets"`
@@ -153,8 +162,8 @@ func TestManifestValid(t *testing.T) {
 	if m.ID != "urmail-ai" {
 		t.Fatalf("manifest.id = %q, want %q", m.ID, "urmail-ai")
 	}
-	if m.Version != "3.0.4" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "3.0.4")
+	if !semverRE.MatchString(m.Version) {
+		t.Fatalf("manifest.version = %q, want MAJOR.MINOR.PATCH", m.Version)
 	}
 	if m.Kind != "plugin" {
 		t.Fatalf("manifest.kind = %q, want %q", m.Kind, "plugin")
@@ -168,14 +177,30 @@ func TestManifestValid(t *testing.T) {
 	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^2.0.0" || m.Compatibility.HostABI != "^2.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "1.2.0" {
 		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
 	}
+	if m.Compatibility.UIContract == nil || *m.Compatibility.UIContract != 1 {
+		t.Fatalf("compatibility.ui_contract = %v, want 1", m.Compatibility.UIContract)
+	}
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
 	}
 	if m.I18n == nil || m.I18n.Textdomain != "plugin:urmail-ai" || m.I18n.LocalesDir != "i18n" {
 		t.Fatalf("unexpected i18n config: %+v", m.I18n)
 	}
-	if len(m.BackendHooks) == 0 || m.BackendHooks[0].Hook != "mail.message.render_meta" || m.BackendHooks[0].Type != "filter" || m.BackendHooks[0].Priority != 20 {
+	if len(m.BackendHooks) != 1 || m.BackendHooks[0].Hook != "mail.message.render_meta" || m.BackendHooks[0].Type != "filter" || m.BackendHooks[0].Priority != 20 {
 		t.Fatalf("unexpected backend_hooks: %+v", m.BackendHooks)
+	}
+	// urmail-ai is an advisory UI enrichment plugin: it must never terminate a
+	// pipeline, so it must not claim security_critical nor fail-closed.
+	for _, h := range m.BackendHooks {
+		if h.SecurityCritical || h.FailPolicy == "fail-closed" {
+			t.Fatalf("backend hook %q must not be security_critical/fail-closed: %+v", h.Hook, h)
+		}
+		if h.FailPolicy != "fail-open" || h.TimeoutMS <= 0 || h.TimeoutMS > 1500 {
+			t.Fatalf("backend hook %q must declare fail-open with a bounded timeout: %+v", h.Hook, h)
+		}
+	}
+	if len(m.Hooks) != 0 || len(m.Routes) != 0 {
+		t.Fatalf("urmail-ai declares no SMTP hooks/routes, got hooks=%d routes=%d", len(m.Hooks), len(m.Routes))
 	}
 	if m.Frontend == nil || m.Frontend.Entry != "dist/index.mjs" || m.Frontend.RenderMode != "esm" {
 		t.Fatalf("unexpected frontend config: %+v", m.Frontend)
