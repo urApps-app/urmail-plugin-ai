@@ -29,7 +29,7 @@ func TestHandleHTTPRecoversFromPanicWithoutLeakingValue(t *testing.T) {
 	plat := &panicPlatform{fakePlatform: newFakePlatform(defaultPluginConfig())}
 	app, _ := NewWASMPlugin(plat)
 
-	resp := app.HandleHTTP(context.Background(), makeHTTPReq("GET", "/widget", "", 42, nil))
+	resp := app.HandleHTTP(context.Background(), makeHTTPReq("GET", "/preferences", "", 42, nil))
 	if resp.Status != 500 {
 		t.Fatalf("expected 500 after recovered panic, got %d", resp.Status)
 	}
@@ -43,16 +43,6 @@ func TestHandleHTTPRecoversFromPanicWithoutLeakingValue(t *testing.T) {
 	}
 	if len(plat.logged) == 0 {
 		t.Fatal("expected a panic log line")
-	}
-}
-
-func TestRenderMetaFilterRecoversAndReturnsInputUnchanged(t *testing.T) {
-	plat := &panicPlatform{fakePlatform: newFakePlatform(defaultPluginConfig())}
-	app, _ := NewWASMPlugin(plat)
-	in := json.RawMessage(`{"badges":[]}`)
-	out := app.RenderMetaFilter(context.Background(), 42, in, json.RawMessage(`{"folder":"INBOX","uid_validity":1,"uid":2}`))
-	if string(out) != string(in) {
-		t.Fatalf("filter must return the value unchanged on panic, got %s", out)
 	}
 }
 
@@ -80,7 +70,7 @@ func TestHandleHTTPRejectsOversizedAndMalformedEnvelope(t *testing.T) {
 	if r := app.HandleHTTP(ctx, longPath); r.Status != 400 {
 		t.Fatalf("long path: want 400, got %d", r.Status)
 	}
-	longQuery := PluginHTTPRequest{Method: "GET", Path: "/widget", Query: strings.Repeat("a=b&", maxRequestQuery)}
+	longQuery := PluginHTTPRequest{Method: "GET", Path: "/preferences", Query: strings.Repeat("a=b&", maxRequestQuery)}
 	if r := app.HandleHTTP(ctx, longQuery); r.Status != 400 {
 		t.Fatalf("long query: want 400, got %d", r.Status)
 	}
@@ -89,7 +79,7 @@ func TestHandleHTTPRejectsOversizedAndMalformedEnvelope(t *testing.T) {
 		t.Fatalf("control chars in path: want 400, got %d", r.Status)
 	}
 	// Lower-case method is normalized.
-	if r := app.HandleHTTP(ctx, makeHTTPReq("get", "/widget", "", 42, nil)); r.Status != 200 {
+	if r := app.HandleHTTP(ctx, makeHTTPReq("get", "/preferences", "", 42, nil)); r.Status != 200 {
 		t.Fatalf("lower-case method should be normalized, got %d", r.Status)
 	}
 }
@@ -161,41 +151,27 @@ func TestBYOKSettingsFieldValidation(t *testing.T) {
 	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/settings", "", 42, ok)); r.Status != 200 {
 		t.Fatalf("valid settings rejected: %d", r.Status)
 	}
-	// Models listing validates user supplied fields as well.
-	if r := app.HandleHTTP(ctx, makeHTTPReq("POST", "/models", "", 42, map[string]any{"provider": "bogus", "endpoint": "https://api.openai.com/v1"})); r.Status != 400 {
-		t.Fatalf("models with unknown provider: want 400, got %d", r.Status)
-	}
-}
 
-func TestRenderMetaFilterBoundsBadgeText(t *testing.T) {
-	plat := newFakePlatform(defaultPluginConfig())
-	app, _ := NewWASMPlugin(plat)
-	long := strings.Repeat("长", 2000)
-	raw, _ := json.Marshal(map[string]any{"risk_level": "high", "summary": long})
-	_ = plat.KVPut(context.Background(), phishingKVKey(42, "INBOX", 1, 2), raw, 0)
-
-	out := app.RenderMetaFilter(context.Background(), 42, json.RawMessage(`{}`), json.RawMessage(`{"folder":"INBOX","uid_validity":1,"uid":2}`))
-	var meta struct {
-		Banners []struct{ Message string } `json:"banners"`
-		Badges  []struct{ Tooltip string } `json:"badges"`
-	}
-	if err := json.Unmarshal(out, &meta); err != nil || len(meta.Banners) != 1 || len(meta.Badges) != 1 {
-		t.Fatalf("unexpected meta %s (%v)", out, err)
-	}
-	if n := len([]rune(meta.Banners[0].Message)); n > maxBadgeMessageRune+1 {
-		t.Fatalf("banner message not bounded: %d runes", n)
-	}
-
-	// Oversized filter arguments are ignored, value returned untouched.
-	huge := json.RawMessage(`{"folder":"` + strings.Repeat("a", maxFilterPayload) + `"}`)
-	if got := app.RenderMetaFilter(context.Background(), 42, json.RawMessage(`{"x":1}`), huge); string(got) != `{"x":1}` {
-		t.Fatalf("oversized args must pass through unchanged, got %s", got)
-	}
 }
 
 func TestDecodeRequestJSONRejectsOversizedBody(t *testing.T) {
 	var dst map[string]any
 	if err := decodeRequestJSON(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", maxRequestBodyB64))), &dst); err == nil {
 		t.Fatal("expected error for oversized body")
+	}
+}
+
+func TestDraftTaskUsesSourceOnlyForReplies(t *testing.T) {
+	for _, tc := range []struct {
+		input operationInput
+		want  string
+	}{
+		{operationInput{Operation: "draft_new", Instruction: "Write an invitation"}, "Write a new email"},
+		{operationInput{Operation: "draft_new", Body: "Can you join on Monday?", Instruction: "Accept"}, "draft reply"},
+	} {
+		out, _, err := buildPromptRequest(nil, tc.input)
+		if err != nil || len(out.Messages) != 2 || !strings.Contains(out.Messages[0].Content, tc.want) {
+			t.Fatalf("unexpected draft prompt for %s: %v", tc.want, err)
+		}
 	}
 }

@@ -2,16 +2,9 @@ URMAILCTL ?= ../../urmail/bin/urmailctl
 SIGNING_KEY ?= $(HOME)/.urmail/official-signing.key
 STAGE_DIR := dist/stage
 
-.PHONY: build build-frontend test pack clean
+.PHONY: build test pack clean
 
-build-frontend:
-	mkdir -p dist
-	@if [ ! -d frontend/node_modules/esbuild ]; then \
-		npm install --prefix frontend; \
-	fi
-	node frontend/build-esm.mjs
-
-build: build-frontend
+build:
 	GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -o plugin.wasm .
 
 test:
@@ -19,10 +12,9 @@ test:
 
 pack: build
 	@rm -rf $(STAGE_DIR)
-	@mkdir -p $(STAGE_DIR)/dist dist
+	@mkdir -p $(STAGE_DIR) dist
 	cp plugin.wasm $(STAGE_DIR)/plugin.wasm
 	cp manifest.json $(STAGE_DIR)/manifest.json
-	cp dist/index.mjs $(STAGE_DIR)/dist/index.mjs
 	cp -R i18n $(STAGE_DIR)/i18n
 	$(URMAILCTL) plugin pack --dir $(STAGE_DIR) --out dist/urmail-ai.urplug --key $(SIGNING_KEY)
 	@rm -rf $(STAGE_DIR)

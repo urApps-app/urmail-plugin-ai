@@ -1,9 +1,9 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "3.1.0",
+  "version": "4.0.0",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "i18n": {
@@ -12,12 +12,12 @@
   },
   "license": "AGPL-3.0",
   "compatibility": {
-    "host_abi": "^2.0.0",
+    "host_abi": "^3.0.0",
     "host_api": "^1.0.0",
-    "core_sdk": "^2.0.0",
-    "urmail_version": ">=1.0.0 <2.0.0",
-    "tested_up_to": "1.2.0",
-    "ui_contract": 1
+    "core_sdk": "^3.0.0",
+    "urmail_version": ">=2.0.0 <3.0.0",
+    "tested_up_to": "2.0.0",
+    "ui_contract": 2
   },
   "wasm": {
     "memory_max_mb": 64,
@@ -39,19 +39,6 @@
       "kind": "primary"
     }
   ],
-  "backend_hooks": [
-    {
-      "hook": "mail.message.render_meta",
-      "type": "filter",
-      "priority": 20,
-      "timeout_ms": 500,
-      "fail_policy": "fail-open"
-    }
-  ],
-  "frontend": {
-    "entry": "dist/index.mjs",
-    "render_mode": "esm"
-  },
   "user_settings_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "title": "AI Assistant Personal Settings",
@@ -62,18 +49,12 @@
         "id": "byok",
         "title": "Personal API Key (BYOK)",
         "title_key": "plugin.urmail-ai.user_section.byok",
-        "fields": ["use_custom", "provider", "endpoint", "model", "api_key"],
-        "x-actions": [
-          {
-            "id": "allow_cloud_ai",
-            "label": "Allow Cloud AI",
-            "label_key": "plugin.urmail_ai.ui.allow_cloud_ai",
-            "method": "POST",
-            "rpc_path": "/consent",
-            "body": { "allow_cloud": true },
-            "variant": "outline",
-            "refresh": true
-          }
+        "fields": [
+          "use_custom",
+          "provider",
+          "endpoint",
+          "model",
+          "api_key"
         ]
       }
     ],
@@ -88,7 +69,12 @@
         "type": "string",
         "title": "Provider",
         "title_key": "plugin.urmail-ai.user_config.provider.title",
-        "enum": ["openai", "anthropic", "azure", "ollama"],
+        "enum": [
+          "openai",
+          "anthropic",
+          "azure",
+          "ollama"
+        ],
         "x-enum-label-keys": {
           "openai": "plugin.urmail-ai.provider.openai",
           "anthropic": "plugin.urmail-ai.provider.anthropic",
@@ -96,21 +82,30 @@
           "ollama": "plugin.urmail-ai.provider.ollama"
         },
         "default": "openai",
-        "x-visible-when": { "field": "use_custom", "equals": true }
+        "x-visible-when": {
+          "field": "use_custom",
+          "equals": true
+        }
       },
       "endpoint": {
         "type": "string",
         "title": "API Endpoint",
         "title_key": "plugin.urmail-ai.user_config.endpoint.title",
         "default": "https://api.openai.com/v1",
-        "x-visible-when": { "field": "use_custom", "equals": true }
+        "x-visible-when": {
+          "field": "use_custom",
+          "equals": true
+        }
       },
       "model": {
         "type": "string",
         "title": "Model",
         "title_key": "plugin.urmail-ai.user_config.model.title",
         "default": "gpt-4o-mini",
-        "x-visible-when": { "field": "use_custom", "equals": true }
+        "x-visible-when": {
+          "field": "use_custom",
+          "equals": true
+        }
       },
       "api_key": {
         "type": "string",
@@ -118,7 +113,10 @@
         "title_key": "plugin.urmail-ai.user_config.api_key.title",
         "placeholder_key": "plugin.urmail-ai.user_config.api_key.placeholder",
         "format": "password",
-        "x-visible-when": { "field": "use_custom", "equals": true }
+        "x-visible-when": {
+          "field": "use_custom",
+          "equals": true
+        }
       }
     }
   },
@@ -132,7 +130,13 @@
         "id": "provider_credentials",
         "title": "Provider & Credentials",
         "title_key": "plugin.urmail-ai.section.provider_credentials",
-        "fields": ["provider", "endpoint", "api_key", "allow_private_endpoint", "allowed_private_endpoints"],
+        "fields": [
+          "provider",
+          "endpoint",
+          "api_key",
+          "allow_private_endpoint",
+          "allowed_private_endpoints"
+        ],
         "x-actions": [
           {
             "id": "test",
@@ -146,13 +150,22 @@
         "id": "model_limits",
         "title": "Model & Limits",
         "title_key": "plugin.urmail-ai.section.model_limits",
-        "fields": ["model", "daily_call_limit_per_mailbox", "daily_token_limit_per_mailbox"]
+        "fields": [
+          "model",
+          "cost_micros_per_thousand_tokens"
+        ]
       },
       {
         "id": "privacy_phishing",
         "title": "Privacy & Phishing",
         "title_key": "plugin.urmail-ai.section.privacy_phishing",
-        "fields": ["enable_reading_assist", "enable_writing_assist", "enable_phishing_check", "personal_byok_mode", "approved_byok_endpoints"]
+        "fields": [
+          "enable_reading_assist",
+          "enable_writing_assist",
+          "enable_phishing_check",
+          "personal_byok_mode",
+          "approved_byok_endpoints"
+        ]
       }
     ],
     "x-actions": [
@@ -168,7 +181,12 @@
         "type": "string",
         "title": "AI Provider",
         "description": "Default platform-wide AI provider.",
-        "enum": ["openai", "anthropic", "azure", "ollama"],
+        "enum": [
+          "openai",
+          "anthropic",
+          "azure",
+          "ollama"
+        ],
         "default": "openai"
       },
       "endpoint": {
@@ -199,9 +217,14 @@
         "type": "array",
         "title": "Allowed Private Endpoints",
         "description": "Explicitly allowlisted private endpoint URLs (e.g. local Ollama).",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "default": [],
-        "x-visible-when": { "field": "allow_private_endpoint", "equals": true }
+        "x-visible-when": {
+          "field": "allow_private_endpoint",
+          "equals": true
+        }
       },
       "enable_reading_assist": {
         "type": "boolean",
@@ -225,29 +248,88 @@
         "type": "string",
         "title": "Personal BYOK Mode",
         "description": "Controls whether mailbox users can configure their own AI API keys.",
-        "enum": ["disabled", "approved", "public"],
+        "enum": [
+          "disabled",
+          "approved",
+          "public"
+        ],
         "default": "public"
       },
       "approved_byok_endpoints": {
         "type": "array",
         "title": "Approved BYOK Endpoints",
         "description": "Allowlisted endpoints when Personal BYOK Mode is set to approved.",
-        "items": { "type": "string" },
+        "items": {
+          "type": "string"
+        },
         "default": [],
-        "x-visible-when": { "field": "personal_byok_mode", "equals": "approved" }
+        "x-visible-when": {
+          "field": "personal_byok_mode",
+          "equals": "approved"
+        }
       },
-      "daily_call_limit_per_mailbox": {
+      "cost_micros_per_thousand_tokens": {
         "type": "integer",
-        "title": "Daily Call Limit per Mailbox",
-        "description": "Maximum number of AI calls allowed per mailbox per day.",
-        "default": 200
-      },
-      "daily_token_limit_per_mailbox": {
-        "type": "integer",
-        "title": "Daily Token Limit per Mailbox",
-        "description": "Maximum number of AI tokens allowed per mailbox per day.",
-        "default": 500000
+        "title": "Price per thousand tokens (micros)",
+        "description": "Set the contracted price per 1,000 tokens in millionths of the budget currency. Set zero for an explicitly free model. Leave unset when the cost is unknown.",
+        "minimum": 0,
+        "maximum": 1000000000
       }
     }
+  },
+  "delegated_scopes": [
+    "mail:read"
+  ],
+  "providers": {
+    "ai_tasks": [
+      {
+        "task_type": "summary@1",
+        "supported_localities": [
+          "local",
+          "cloud"
+        ],
+        "cost_unit": "token"
+      },
+      {
+        "task_type": "translate@1",
+        "supported_localities": [
+          "local",
+          "cloud"
+        ],
+        "cost_unit": "token"
+      },
+      {
+        "task_type": "improve@1",
+        "supported_localities": [
+          "local",
+          "cloud"
+        ],
+        "cost_unit": "token"
+      },
+      {
+        "task_type": "draft@1",
+        "supported_localities": [
+          "local",
+          "cloud"
+        ],
+        "cost_unit": "token"
+      },
+      {
+        "task_type": "classify@1",
+        "supported_localities": [
+          "local",
+          "cloud"
+        ],
+        "cost_unit": "token"
+      },
+      {
+        "task_type": "risk@1",
+        "supported_localities": [
+          "local",
+          "cloud"
+        ],
+        "cost_unit": "token"
+      }
+    ]
   }
 }

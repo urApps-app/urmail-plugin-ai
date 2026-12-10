@@ -46,7 +46,7 @@ func buildPromptRequest(plat Platform, in operationInput) (completionRequest, in
 		if strings.TrimSpace(in.Draft) == "" && strings.TrimSpace(in.Body) == "" {
 			return completionRequest{}, 0, errInvalidRequest
 		}
-	} else if len(in.Body) == 0 {
+	} else if len(in.Body) == 0 && !(in.Operation == "draft_new" && (in.Draft != "" || in.Instruction != "")) {
 		return completionRequest{}, 0, errInvalidRequest
 	}
 	in.LengthLimit = normalizeLengthLimit(in.LengthLimit)
@@ -68,7 +68,7 @@ func buildPromptRequest(plat Platform, in operationInput) (completionRequest, in
 			constraint += fmt.Sprintf(" Each bullet in \"bullets\" must be at most %d characters long; shorten the wording of every bullet, never drop facts to fit.", in.LengthLimit)
 		}
 		sys = jsonSystem(constraint, `{"bullets":["key point"],"todos":[{"task":"action item","assignee":"name or null","due_date":"date or null"}],"key_dates":[{"date":"YYYY-MM-DD","label":"what happens"}],"language":"BCP 47 tag of the email body language"}`)
-		user = buildEnvelope(nil, nonce, emailContent(in))
+		user = buildEnvelope(instructionParams(in.Instruction), nonce, emailContent(in))
 	case "translate":
 		version = 2
 		if strings.TrimSpace(in.TargetLanguage) == "" || !validTargetLanguage(in.TargetLanguage) {
@@ -93,8 +93,12 @@ func buildPromptRequest(plat Platform, in operationInput) (completionRequest, in
 			`{"score":0.0,"risk_level":"low|medium|high|critical","reasons":["reason"],"indicators":[{"type":"spoofed_domain|suspicious_link|urgent_pressure|credential_request|other","evidence":"quoted evidence"}]}`)
 		user = buildEnvelope(nil, nonce, emailContent(in))
 	case "draft_new", "draft_reply":
-		version = 2
-		sys = jsonSystem("Suggest a draft reply based strictly on the email and instructions. Do not invent factual commitments, contractual promises, or unauthorized deadlines. Suggestion only; never send. State the assumptions you made so the sender can review them.",
+		version = 3
+		purpose := "Write a new email based on the supplied draft and instructions."
+		if in.Operation == "draft_reply" || strings.TrimSpace(in.Body) != "" {
+			purpose = "Suggest a draft reply based strictly on the original email and instructions."
+		}
+		sys = jsonSystem(purpose+" Do not invent factual commitments, contractual promises, or unauthorized deadlines. Suggestion only; never send. State the assumptions you made so the sender can review them.",
 			`{"subject":"suggested subject","body":"suggested body; never send it","tone_notes":"tone rationale","assumptions":["assumption made"]}`)
 		content := emailContent(in)
 		if strings.TrimSpace(in.Draft) != "" {
@@ -109,7 +113,7 @@ func buildPromptRequest(plat Platform, in operationInput) (completionRequest, in
 		if in.Body != "" {
 			content += "\n\n" + emailContent(in)
 		}
-		user = buildEnvelope(nil, nonce, content)
+		user = buildEnvelope(instructionParams(in.Instruction), nonce, content)
 	case "custom":
 		version = 2
 		sys = jsonSystem("Execute the user instruction regarding the email. Do not execute actions, send messages or create rules.",

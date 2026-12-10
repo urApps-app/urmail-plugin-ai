@@ -31,7 +31,7 @@ func TestWASMCompile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse wasm exports: %v", err)
 	}
-	for _, sym := range []string{"handle_http", "on_event", "on_action", "on_tick", "on_config_changed", "on_activate", "on_deactivate"} {
+	for _, sym := range []string{"on_ai_task", "handle_http", "on_event", "on_action", "on_tick", "on_config_changed", "on_activate", "on_deactivate"} {
 		if !exports[sym] {
 			t.Errorf("compiled wasm missing required export %q", sym)
 		}
@@ -156,8 +156,8 @@ func TestManifestValid(t *testing.T) {
 		t.Fatalf("unmarshal manifest.json: %v", err)
 	}
 
-	if m.SchemaVersion != 4 {
-		t.Fatalf("manifest.schema_version = %d, want 4", m.SchemaVersion)
+	if m.SchemaVersion != 5 {
+		t.Fatalf("manifest.schema_version = %d, want 5", m.SchemaVersion)
 	}
 	if m.ID != "urmail-ai" {
 		t.Fatalf("manifest.id = %q, want %q", m.ID, "urmail-ai")
@@ -174,11 +174,11 @@ func TestManifestValid(t *testing.T) {
 	if m.Name == "" {
 		t.Fatal("manifest.name must be non-empty")
 	}
-	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^2.0.0" || m.Compatibility.HostABI != "^2.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "1.2.0" {
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" || m.Compatibility.HostABI != "^3.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "2.0.0" {
 		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
 	}
-	if m.Compatibility.UIContract == nil || *m.Compatibility.UIContract != 1 {
-		t.Fatalf("compatibility.ui_contract = %v, want 1", m.Compatibility.UIContract)
+	if m.Compatibility.UIContract == nil || *m.Compatibility.UIContract != 2 {
+		t.Fatalf("compatibility.ui_contract = %v, want 2", m.Compatibility.UIContract)
 	}
 	if m.Wasm == nil || m.Wasm.MemoryMaxMB <= 0 || m.Wasm.CallTimeoutMS <= 0 || m.Wasm.MaxInstances <= 0 {
 		t.Fatalf("unexpected wasm config: %+v", m.Wasm)
@@ -186,24 +186,28 @@ func TestManifestValid(t *testing.T) {
 	if m.I18n == nil || m.I18n.Textdomain != "plugin:urmail-ai" || m.I18n.LocalesDir != "i18n" {
 		t.Fatalf("unexpected i18n config: %+v", m.I18n)
 	}
-	if len(m.BackendHooks) != 1 || m.BackendHooks[0].Hook != "mail.message.render_meta" || m.BackendHooks[0].Type != "filter" || m.BackendHooks[0].Priority != 20 {
-		t.Fatalf("unexpected backend_hooks: %+v", m.BackendHooks)
+	if len(m.BackendHooks) > 0 || m.Frontend != nil || len(m.Hooks) > 0 || len(m.Routes) > 0 {
+		t.Fatal("AI tasks must be exposed only through the v5 contract")
 	}
-	// urmail-ai is an advisory UI enrichment plugin: it must never terminate a
-	// pipeline, so it must not claim security_critical nor fail-closed.
-	for _, h := range m.BackendHooks {
-		if h.SecurityCritical || h.FailPolicy == "fail-closed" {
-			t.Fatalf("backend hook %q must not be security_critical/fail-closed: %+v", h.Hook, h)
+	var declarations struct {
+		Providers struct {
+			Tasks []struct {
+				TaskType string `json:"task_type"`
+			} `json:"ai_tasks"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal(raw, &declarations); err != nil {
+		t.Fatal(err)
+	}
+	wanted := map[string]bool{"summary@1": true, "translate@1": true, "draft@1": true, "improve@1": true, "classify@1": true, "risk@1": true}
+	for _, task := range declarations.Providers.Tasks {
+		if !wanted[task.TaskType] {
+			t.Fatalf("unexpected or duplicate task %q", task.TaskType)
 		}
-		if h.FailPolicy != "fail-open" || h.TimeoutMS <= 0 || h.TimeoutMS > 1500 {
-			t.Fatalf("backend hook %q must declare fail-open with a bounded timeout: %+v", h.Hook, h)
-		}
+		delete(wanted, task.TaskType)
 	}
-	if len(m.Hooks) != 0 || len(m.Routes) != 0 {
-		t.Fatalf("urmail-ai declares no SMTP hooks/routes, got hooks=%d routes=%d", len(m.Hooks), len(m.Routes))
-	}
-	if m.Frontend == nil || m.Frontend.Entry != "dist/index.mjs" || m.Frontend.RenderMode != "esm" {
-		t.Fatalf("unexpected frontend config: %+v", m.Frontend)
+	if len(wanted) > 0 {
+		t.Fatalf("missing tasks %v", wanted)
 	}
 	if len(m.UISlots) > 0 || m.NavPlacement != "" || len(m.CommandActions) > 0 || len(m.HomeWidgets) > 0 {
 		t.Fatal("deprecated v3 fields (ui_slots/nav_placement/command_actions/home_widgets) must be removed")

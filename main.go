@@ -13,26 +13,17 @@ import (
 	plugingo "github.com/urApps-app/urmail/sdk/plugin-go"
 )
 
-func init() {
-	plugingo.RegisterFilter("mail.message.render_meta", renderMetaFilter)
-}
-
-// renderMetaFilter is the on_filter handler for mail.message.render_meta. It is
-// declared fail-open and non-security-critical, so on any failure (including a
-// panic) it hands the incoming value back unchanged instead of crashing the
-// instance.
-func renderMetaFilter(inv plugingo.HookInvocation) (res plugingo.FilterResult) {
-	defer func() {
-		if r := recover(); r != nil {
-			res = plugingo.FilterResult{Value: inv.Value}
-		}
-	}()
+//go:wasmexport on_ai_task
+func onAITask() int32 {
+	var req aiapp.TaskRequest
+	if err := plugingo.InputJSON(&req); err != nil {
+		return plugingo.OutputJSON(aiapp.TaskResponse{Error: "INVALID_AI_TASK"})
+	}
 	app, err := getPlugin()
 	if err != nil {
-		return plugingo.FilterResult{Value: inv.Value}
+		return plugingo.OutputJSON(aiapp.TaskResponse{Error: "AI_UNAVAILABLE"})
 	}
-	out := app.RenderMetaFilter(context.Background(), inv.Context.MailboxID, inv.Value, inv.Args)
-	return plugingo.FilterResult{Value: out}
+	return plugingo.OutputJSON(app.HandleTask(context.Background(), req))
 }
 
 type sdkPlatform struct{}
