@@ -102,9 +102,16 @@ export default {
         render: () => <AiAppPanel ctx={ctx} />,
       }),
     );
+
+    return () => {
+      while (cleanups.length > 0) {
+        const fn = cleanups.pop();
+        fn?.();
+      }
+    };
   },
 
-  unregister() {
+  deactivate() {
     while (cleanups.length > 0) {
       const fn = cleanups.pop();
       fn?.();
