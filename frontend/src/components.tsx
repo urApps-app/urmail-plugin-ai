@@ -4,12 +4,27 @@ import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input } from "
 
 const RPC_BASE = "/api/v1/mailbox/plugins/urmail-ai/rpc";
 
+interface AssistResultObject {
+  summary?: string;
+  bullets?: string[];
+  draft?: string;
+  reply?: string;
+  translated_text?: string;
+  text?: string;
+  content?: string;
+  risk_level?: string;
+  reasons?: string[];
+  reason?: string;
+  items?: Array<{ task?: string }>;
+}
+
 interface AssistResponse {
-  result?: string;
+  result?: string | AssistResultObject;
   content?: string;
   text?: string;
-  risk_level?: string;
   summary?: string;
+  risk_level?: string;
+  reasons?: string[];
   reason?: string;
   error?: string;
 }
@@ -32,9 +47,32 @@ interface SettingsData {
   cloud_consent_required?: boolean;
 }
 
+interface SettingsEnvelope extends SettingsData {
+  ai?: SettingsData;
+}
+
 function extractText(res: AssistResponse | null | undefined): string {
   if (!res) return "";
-  return res.result || res.content || res.text || res.summary || "";
+  const r = res.result;
+  if (typeof r === "string") return r;
+  if (r && typeof r === "object") {
+    if (typeof r.draft === "string" && r.draft) return r.draft;
+    if (typeof r.reply === "string" && r.reply) return r.reply;
+    if (typeof r.translated_text === "string" && r.translated_text) return r.translated_text;
+    if (typeof r.summary === "string" && r.summary) return r.summary;
+    if (Array.isArray(r.bullets) && r.bullets.length > 0) return r.bullets.map((b) => `• ${b}`).join("\n");
+    if (Array.isArray(r.reasons) && r.reasons.length > 0) {
+      const prefix = r.risk_level ? `[${r.risk_level}] ` : "";
+      return prefix + r.reasons.join("; ");
+    }
+    if (Array.isArray(r.items) && r.items.length > 0) {
+      return r.items.map((it) => `• ${it.task ?? ""}`).filter((s) => s.length > 2).join("\n");
+    }
+    if (typeof r.content === "string" && r.content) return r.content;
+    if (typeof r.text === "string" && r.text) return r.text;
+    return JSON.stringify(r, null, 2);
+  }
+  return res.content || res.text || res.summary || "";
 }
 
 export function ReadingSidebarPanel({
@@ -58,7 +96,7 @@ export function ReadingSidebarPanel({
     setError("");
     try {
       const res = await ctx.api.post<AssistResponse>(`${RPC_BASE}/assist`, {
-        mode,
+        operation: mode,
         subject,
         from,
         body,
@@ -122,7 +160,7 @@ export function MessageSafetyBanner({
   ctx: UrMailPluginContext;
   regionCtx: Record<string, unknown>;
 }) {
-  const [risk, setRisk] = useState<{ risk_level?: string; summary?: string } | null>(null);
+  const [risk, setRisk] = useState<{ risk_level?: string; summary?: string; reasons?: string[] } | null>(null);
   const folder = String(regionCtx.folder ?? "");
   const uid = Number(regionCtx.uid ?? 0);
   const message = regionCtx.message as { uid_validity?: number } | undefined;
@@ -137,7 +175,7 @@ export function MessageSafetyBanner({
       uid_validity: String(uidValidity),
     });
     ctx.api
-      .get<{ phishing?: { risk_level?: string; summary?: string } }>(`${RPC_BASE}/phishing?${qs.toString()}`)
+      .get<{ phishing?: { risk_level?: string; summary?: string; reasons?: string[] } }>(`${RPC_BASE}/phishing?${qs.toString()}`)
       .then((res) => {
         if (active && res?.phishing?.risk_level) {
           setRisk(res.phishing);
@@ -156,12 +194,14 @@ export function MessageSafetyBanner({
   const isWarning = risk.risk_level === "high" || risk.risk_level === "critical" || risk.risk_level === "medium";
   if (!isWarning) return null;
 
+  const detail = risk.summary || (Array.isArray(risk.reasons) ? risk.reasons.join("; ") : "");
+
   return (
     <div className="mb-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
       <div className="font-medium">
         {ctx.i18n.t("plugin.ai.slot.message_banner_title", "AI Phishing Analysis")} ({risk.risk_level})
       </div>
-      {risk.summary && <div className="mt-0.5 text-[var(--um-ink-secondary)]">{risk.summary}</div>}
+      {detail && <div className="mt-0.5 text-[var(--um-ink-secondary)]">{detail}</div>}
     </div>
   );
 }
@@ -180,7 +220,7 @@ export function ComposeToolbarButton({
     try {
       const draft = (regionCtx.draft ?? {}) as { subject?: string; body?: string };
       const res = await ctx.api.post<AssistResponse>(`${RPC_BASE}/assist`, {
-        mode: "draft_new",
+        operation: "draft_new",
         subject: draft.subject ?? "",
         body: draft.body ?? "",
       });
@@ -216,7 +256,7 @@ export function NotesToolbarButton({
     setBusy(true);
     try {
       await ctx.api.post(`${RPC_BASE}/assist`, {
-        mode: "summarize_note",
+        operation: "summarize_note",
         subject: String(regionCtx.title ?? note.title ?? ""),
         body: String(note.content ?? ""),
       });
@@ -246,7 +286,7 @@ export function TaskItemAction({
     setBusy(true);
     try {
       await ctx.api.post(`${RPC_BASE}/assist`, {
-        mode: "breakdown_task",
+        operation: "breakdown_task",
         subject: String(task.title ?? ""),
         body: String(task.description ?? ""),
       });
@@ -289,7 +329,7 @@ export function HomeWidgetCard({ ctx }: { ctx: UrMailPluginContext }) {
     setBusy(true);
     try {
       const res = await ctx.api.post<AssistResponse>(`${RPC_BASE}/assist`, {
-        mode: "draft",
+        operation: "draft_new",
         instruction: prompt.trim(),
       });
       setReply(extractText(res));
@@ -353,9 +393,16 @@ export function SettingsTabPanel({ ctx }: { ctx: UrMailPluginContext }) {
   useEffect(() => {
     let active = true;
     ctx.api
-      .get<SettingsData>(`${RPC_BASE}/settings`)
+      .get<SettingsEnvelope>(`${RPC_BASE}/settings`)
       .then((res) => {
-        if (active && res) setSettings(res);
+        if (active && res) {
+          const base = res.ai ?? res;
+          setSettings({
+            ...base,
+            cloud_consented: res.cloud_consented ?? base.cloud_consented,
+            cloud_consent_required: res.cloud_consent_required ?? base.cloud_consent_required,
+          });
+        }
       })
       .catch(() => {
         // Ignore initial load error

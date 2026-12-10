@@ -186,7 +186,6 @@ async function loadEsbuild() {
   const candidates = [
     path.resolve(__dirname, "node_modules/esbuild/lib/main.js"),
     path.resolve(projectRoot, "node_modules/esbuild/lib/main.js"),
-    path.resolve(projectRoot, "../../urmail/web/node_modules/esbuild/lib/main.js"),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {

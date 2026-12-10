@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "3.0.3",
+  "version": "3.0.4",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
   "i18n": {
@@ -11,7 +11,6 @@
     "locales_dir": "i18n"
   },
   "license": "AGPL-3.0",
-  "min_host_version": "1.0.0",
   "compatibility": {
     "host_abi": "^2.0.0",
     "host_api": "^1.0.0",
@@ -30,12 +29,9 @@
     "core:kv@1",
     "net:http@1"
   ],
-  "provides": [
-    "ai.assistant@1"
-  ],
   "scopes": [],
   "account_linking": false,
-  "delegated_scopes": ["mail:read"],
+  "delegated_scopes": [],
   "events": [],
   "routes": [],
   "allowed_hosts": [

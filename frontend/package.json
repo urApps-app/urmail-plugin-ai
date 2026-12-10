@@ -4,7 +4,12 @@
   "version": "3.0.0",
   "type": "module",
   "scripts": {
-    "build": "../../../urmail/web/node_modules/.bin/esbuild src/index.tsx --bundle --format=esm --outfile=../dist/index.mjs --external:react --external:react-dom --external:react/jsx-runtime --external:@urmail/sdk --external:@urmail/hooks --external:@urmail/ui --external:@urmail/i18n --jsx=automatic --minify",
-    "typecheck": "../../../urmail/web/node_modules/.bin/tsc -p tsconfig.json --noEmit"
+    "build": "node build-esm.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
   }
 }

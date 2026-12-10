@@ -376,6 +376,11 @@ func (p *WASMPlugin) handleGetWidget(ctx context.Context, req PluginHTTPRequest)
 	}
 
 	payload := map[string]any{
+		"configured":         true,
+		"provider":           activeProvider,
+		"model":              activeModel,
+		"calls_today":        quota.Calls,
+		"daily_call_limit":   cfg.DailyCallLimitPerMailbox,
 		"visible":            visible,
 		"value_key":          valueKey,
 		"value_params":       valueParams,
@@ -659,6 +664,7 @@ func (p *WASMPlugin) handleMailboxAssist(ctx context.Context, req PluginHTTPRequ
 	var input struct {
 		Operation      string `json:"operation"`
 		Action         string `json:"action"`
+		Mode           string `json:"mode"`
 		Subject        string `json:"subject"`
 		Body           string `json:"body"`
 		Text           string `json:"text"`
@@ -682,6 +688,9 @@ func (p *WASMPlugin) handleMailboxAssist(ctx context.Context, req PluginHTTPRequ
 	}
 	if input.Instruction == "" && input.Prompt != "" {
 		input.Instruction = input.Prompt
+	}
+	if input.Operation == "" && input.Action == "" && input.Mode != "" {
+		input.Action = input.Mode
 	}
 	if input.Operation == "" && input.Action != "" {
 		switch input.Action {
@@ -859,12 +868,27 @@ func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawV
 		return rawValue
 	}
 	var cached struct {
-		RiskLevel string `json:"risk_level"`
-		Summary   string `json:"summary"`
-		Reason    string `json:"reason"`
+		RiskLevel string   `json:"risk_level"`
+		Summary   string   `json:"summary"`
+		Reason    string   `json:"reason"`
+		Reasons   []string `json:"reasons"`
 	}
 	if err := json.Unmarshal(raw, &cached); err != nil {
 		return rawValue
+	}
+
+	msg := strings.TrimSpace(cached.Summary)
+	if msg == "" {
+		msg = strings.TrimSpace(cached.Reason)
+	}
+	if msg == "" && len(cached.Reasons) > 0 {
+		parts := make([]string, 0, len(cached.Reasons))
+		for _, r := range cached.Reasons {
+			if t := strings.TrimSpace(r); t != "" {
+				parts = append(parts, t)
+			}
+		}
+		msg = strings.Join(parts, "; ")
 	}
 
 	meta := map[string]any{}
@@ -890,16 +914,12 @@ func (p *WASMPlugin) RenderMetaFilter(ctx context.Context, mailboxID int64, rawV
 			"plugin_id": "urmail-ai",
 			"label":     "AI: " + cached.RiskLevel,
 			"tone":      tone,
-			"tooltip":   cached.Summary,
+			"tooltip":   msg,
 		})
 		meta["badges"] = badges
 	}
 	if tone == "danger" || tone == "warning" {
 		banners, _ := meta["banners"].([]any)
-		msg := strings.TrimSpace(cached.Summary)
-		if msg == "" {
-			msg = strings.TrimSpace(cached.Reason)
-		}
 		if msg != "" {
 			banners = append(banners, map[string]any{
 				"plugin_id": "urmail-ai",
@@ -1080,6 +1100,17 @@ func isOperationAllowed(cfg PluginConfig, op string) bool {
 	}
 }
 
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	}
+	return false
+}
+
 func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {
 	ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if ep == "" {
@@ -1092,6 +1123,23 @@ func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "https" && (!cfg.AllowPrivateEndpoint || scheme != "http") {
 		return errors.New("endpoint must use https")
+	}
+	if isPrivateOrLocalHost(parsed.Hostname()) {
+		if !cfg.AllowPrivateEndpoint {
+			return errors.New("private endpoints are not allowed")
+		}
+		if len(cfg.AllowedPrivateEndpoints) > 0 {
+			allowedMatch := false
+			for _, allowed := range cfg.AllowedPrivateEndpoints {
+				if strings.TrimRight(strings.TrimSpace(allowed), "/") == ep {
+					allowedMatch = true
+					break
+				}
+			}
+			if !allowedMatch {
+				return errors.New("endpoint is not in allowed_private_endpoints")
+			}
+		}
 	}
 	if cfg.PersonalBYOKMode == "approved" {
 		for _, allowed := range cfg.ApprovedBYOKEndpoints {

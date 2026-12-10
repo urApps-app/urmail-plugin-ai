@@ -9,9 +9,8 @@
     "skipLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "react": ["../../../urmail/web/node_modules/@types/react/index.d.ts"],
-      "react/jsx-runtime": ["../../../urmail/web/node_modules/@types/react/jsx-runtime.d.ts"],
-      "@/*": ["../../../urmail/web/src/*"],
+      "react": ["./node_modules/@types/react/index.d.ts"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
       "@urmail/sdk": ["../../../urmail/web/packages/sdk/index.ts"],
       "@urmail/hooks": ["../../../urmail/web/packages/hooks/index.ts"],
       "@urmail/ui": ["../../../urmail/web/packages/ui/index.ts"],

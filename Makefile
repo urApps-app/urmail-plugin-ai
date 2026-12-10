@@ -1,5 +1,4 @@
 URMAILCTL ?= ../../urmail/bin/urmailctl
-ESBUILD ?= $(shell if [ -x ../../urmail/web/node_modules/.bin/esbuild ]; then echo ../../urmail/web/node_modules/.bin/esbuild; else echo npx --yes esbuild; fi)
 SIGNING_KEY ?= $(HOME)/.urmail/official-signing.key
 STAGE_DIR := dist/stage
 
@@ -7,8 +6,8 @@ STAGE_DIR := dist/stage
 
 build-frontend:
 	mkdir -p dist
-	@if [ ! -d ../../urmail/web/node_modules/esbuild ] && [ ! -d frontend/node_modules/esbuild ] && [ ! -d node_modules/esbuild ]; then \
-		npm install --no-save --no-package-lock --prefix frontend esbuild; \
+	@if [ ! -d frontend/node_modules/esbuild ]; then \
+		npm install --prefix frontend; \
 	fi
 	node frontend/build-esm.mjs
 
