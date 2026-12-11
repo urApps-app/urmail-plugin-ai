@@ -174,7 +174,7 @@ func TestManifestValid(t *testing.T) {
 	if m.Name == "" {
 		t.Fatal("manifest.name must be non-empty")
 	}
-	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" || m.Compatibility.HostABI != "^3.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "2.0.0" {
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" || m.Compatibility.HostABI != "^3.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "2.0.1" {
 		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
 	}
 	if m.Compatibility.UIContract == nil || *m.Compatibility.UIContract != 2 {
