@@ -113,6 +113,7 @@ func TestManifestValid(t *testing.T) {
 		ID            string `json:"id"`
 		Name          string `json:"name"`
 		Version       string `json:"version"`
+		Icon          string `json:"icon"`
 		Kind          string `json:"kind"`
 		Publisher     string `json:"publisher"`
 		Compatibility *struct {
@@ -174,8 +175,14 @@ func TestManifestValid(t *testing.T) {
 	if m.Name == "" {
 		t.Fatal("manifest.name must be non-empty")
 	}
-	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" || m.Compatibility.HostABI != "^3.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "2.0.1" {
+	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" || m.Compatibility.HostABI != "^3.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "2.4.0" {
 		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
+	}
+	if m.Icon != "assets/icon.svg" {
+		t.Fatalf("manifest.icon = %q, want %q", m.Icon, "assets/icon.svg")
+	}
+	if iconRaw, err := os.ReadFile(m.Icon); err != nil || !bytes.Contains(iconRaw, []byte("<svg")) {
+		t.Fatalf("manifest.icon %q must exist and contain an SVG element (err=%v)", m.Icon, err)
 	}
 	if m.Compatibility.UIContract == nil || *m.Compatibility.UIContract != 2 {
 		t.Fatalf("compatibility.ui_contract = %v, want 2", m.Compatibility.UIContract)

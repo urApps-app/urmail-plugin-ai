@@ -16,6 +16,7 @@ pack: build
 	cp plugin.wasm $(STAGE_DIR)/plugin.wasm
 	cp manifest.json $(STAGE_DIR)/manifest.json
 	cp -R i18n $(STAGE_DIR)/i18n
+	cp -R assets $(STAGE_DIR)/assets
 	$(URMAILCTL) plugin pack --dir $(STAGE_DIR) --out dist/urmail-ai.urplug --key $(SIGNING_KEY)
 	@rm -rf $(STAGE_DIR)
 
