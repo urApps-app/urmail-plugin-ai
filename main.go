@@ -14,7 +14,12 @@ import (
 )
 
 //go:wasmexport on_ai_task
-func onAITask() int32 {
+func onAITask() (rc int32) {
+	defer func() {
+		if r := recover(); r != nil {
+			rc = plugingo.OutputJSON(aiapp.TaskResponse{Error: "AI_TASK_FAILED"})
+		}
+	}()
 	var req aiapp.TaskRequest
 	if err := plugingo.InputJSON(&req); err != nil {
 		return plugingo.OutputJSON(aiapp.TaskResponse{Error: "INVALID_AI_TASK"})

@@ -3,10 +3,10 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "4.0.3",
+  "version": "4.1.0",
   "icon": "assets/icon.svg",
   "publisher": "urmail-official",
-  "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, and local Ollama.",
+  "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, Google Gemini, and local Ollama.",
   "i18n": {
     "textdomain": "plugin:urmail-ai",
     "locales_dir": "i18n"
@@ -17,7 +17,7 @@
     "host_api": "^1.0.0",
     "core_sdk": "^3.0.0",
     "urmail_version": ">=2.0.0 <3.0.0",
-    "tested_up_to": "2.4.0",
+    "tested_up_to": "2.9.1",
     "ui_contract": 2
   },
   "wasm": {
@@ -54,6 +54,7 @@
           "use_custom",
           "provider",
           "endpoint",
+          "azure_api_version",
           "model",
           "api_key"
         ]
@@ -74,12 +75,14 @@
           "openai",
           "anthropic",
           "azure",
+          "gemini",
           "ollama"
         ],
         "x-enum-label-keys": {
           "openai": "plugin.urmail-ai.provider.openai",
           "anthropic": "plugin.urmail-ai.provider.anthropic",
           "azure": "plugin.urmail-ai.provider.azure",
+          "gemini": "plugin.urmail-ai.provider.gemini",
           "ollama": "plugin.urmail-ai.provider.ollama"
         },
         "default": "openai",
@@ -97,6 +100,24 @@
           "field": "use_custom",
           "equals": true
         }
+      },
+      "azure_api_version": {
+        "type": "string",
+        "title": "Azure API Version",
+        "title_key": "plugin.urmail-ai.user_config.azure_api_version.title",
+        "description": "Azure OpenAI REST API version query parameter (e.g. 2024-10-21).",
+        "description_key": "plugin.urmail-ai.user_config.azure_api_version.description",
+        "default": "2024-10-21",
+        "x-visible-when": [
+          {
+            "field": "use_custom",
+            "equals": true
+          },
+          {
+            "field": "provider",
+            "equals": "azure"
+          }
+        ]
       },
       "model": {
         "type": "string",
@@ -135,6 +156,7 @@
           "provider",
           "endpoint",
           "api_key",
+          "azure_api_version",
           "allow_private_endpoint",
           "allowed_private_endpoints"
         ],
@@ -149,7 +171,7 @@
       },
       {
         "id": "model_limits",
-        "title": "Model & Limits",
+        "title": "Model & Pricing",
         "title_key": "plugin.urmail-ai.section.model_limits",
         "fields": [
           "model",
@@ -169,55 +191,79 @@
         ]
       }
     ],
-    "x-actions": [
-      {
-        "id": "test",
-        "label": "Test Connection",
-        "label_key": "plugin.ai.action.test",
-        "variant": "outline"
-      }
-    ],
     "properties": {
       "provider": {
         "type": "string",
         "title": "AI Provider",
+        "title_key": "plugin.urmail-ai.config.provider.title",
         "description": "Default platform-wide AI provider.",
+        "description_key": "plugin.urmail-ai.config.provider.description",
         "enum": [
           "openai",
           "anthropic",
           "azure",
+          "gemini",
           "ollama"
         ],
+        "x-enum-label-keys": {
+          "openai": "plugin.urmail-ai.config.provider.enum.openai",
+          "anthropic": "plugin.urmail-ai.config.provider.enum.anthropic",
+          "azure": "plugin.urmail-ai.config.provider.enum.azure",
+          "gemini": "plugin.urmail-ai.config.provider.enum.gemini",
+          "ollama": "plugin.urmail-ai.config.provider.enum.ollama"
+        },
         "default": "openai"
       },
       "endpoint": {
         "type": "string",
         "title": "API Endpoint",
+        "title_key": "plugin.urmail-ai.config.endpoint.title",
         "description": "Base URL of the AI provider API.",
+        "description_key": "plugin.urmail-ai.config.endpoint.description",
         "default": "https://api.openai.com/v1"
       },
       "api_key": {
         "type": "string",
         "title": "API Key",
+        "title_key": "plugin.urmail-ai.config.api_key.title",
         "description": "Secret API key for authenticating with the provider.",
+        "description_key": "plugin.urmail-ai.config.api_key.description",
         "format": "password"
+      },
+      "azure_api_version": {
+        "type": "string",
+        "title": "Azure API Version",
+        "title_key": "plugin.urmail-ai.config.azure_api_version.title",
+        "description": "Azure OpenAI REST API version query parameter (e.g. 2024-10-21).",
+        "description_key": "plugin.urmail-ai.config.azure_api_version.description",
+        "default": "2024-10-21",
+        "x-visible-when": {
+          "field": "provider",
+          "equals": "azure"
+        }
       },
       "model": {
         "type": "string",
         "title": "Default Model",
+        "title_key": "plugin.urmail-ai.config.model.title",
         "description": "Model identifier used for AI assistance.",
+        "description_key": "plugin.urmail-ai.config.model.description",
         "default": "gpt-4o-mini"
       },
       "allow_private_endpoint": {
         "type": "boolean",
         "title": "Allow Private Endpoints",
+        "title_key": "plugin.urmail-ai.config.allow_private_endpoint.title",
         "description": "Permit outbound requests to private or loopback network endpoints.",
+        "description_key": "plugin.urmail-ai.config.allow_private_endpoint.description",
         "default": false
       },
       "allowed_private_endpoints": {
         "type": "array",
         "title": "Allowed Private Endpoints",
+        "title_key": "plugin.urmail-ai.config.allowed_private_endpoints.title",
         "description": "Explicitly allowlisted private endpoint URLs (e.g. local Ollama).",
+        "description_key": "plugin.urmail-ai.config.allowed_private_endpoints.description",
         "items": {
           "type": "string"
         },
@@ -230,36 +276,51 @@
       "enable_reading_assist": {
         "type": "boolean",
         "title": "Enable Reading Assist",
+        "title_key": "plugin.urmail-ai.config.enable_reading_assist.title",
         "description": "Allow AI email summarization and reading insights in Webmail.",
+        "description_key": "plugin.urmail-ai.config.enable_reading_assist.description",
         "default": true
       },
       "enable_writing_assist": {
         "type": "boolean",
         "title": "Enable Writing Assist",
+        "title_key": "plugin.urmail-ai.config.enable_writing_assist.title",
         "description": "Allow AI drafting, rewriting, and reply suggestions in Webmail.",
+        "description_key": "plugin.urmail-ai.config.enable_writing_assist.description",
         "default": true
       },
       "enable_phishing_check": {
         "type": "boolean",
         "title": "Enable Phishing Check",
+        "title_key": "plugin.urmail-ai.config.enable_phishing_check.title",
         "description": "Allow AI-powered phishing and safety analysis on incoming emails.",
+        "description_key": "plugin.urmail-ai.config.enable_phishing_check.description",
         "default": true
       },
       "personal_byok_mode": {
         "type": "string",
         "title": "Personal BYOK Mode",
+        "title_key": "plugin.urmail-ai.config.personal_byok_mode.title",
         "description": "Controls whether mailbox users can configure their own AI API keys.",
+        "description_key": "plugin.urmail-ai.config.personal_byok_mode.description",
         "enum": [
           "disabled",
           "approved",
           "public"
         ],
+        "x-enum-label-keys": {
+          "disabled": "plugin.urmail-ai.config.personal_byok_mode.enum.disabled",
+          "approved": "plugin.urmail-ai.config.personal_byok_mode.enum.approved",
+          "public": "plugin.urmail-ai.config.personal_byok_mode.enum.public"
+        },
         "default": "public"
       },
       "approved_byok_endpoints": {
         "type": "array",
         "title": "Approved BYOK Endpoints",
+        "title_key": "plugin.urmail-ai.config.approved_byok_endpoints.title",
         "description": "Allowlisted endpoints when Personal BYOK Mode is set to approved.",
+        "description_key": "plugin.urmail-ai.config.approved_byok_endpoints.description",
         "items": {
           "type": "string"
         },
@@ -272,7 +333,9 @@
       "cost_micros_per_thousand_tokens": {
         "type": "integer",
         "title": "Price per thousand tokens (micros)",
+        "title_key": "plugin.urmail-ai.config.cost_micros_per_thousand_tokens.title",
         "description": "Set the contracted price per 1,000 tokens in millionths of the budget currency. Set zero for an explicitly free model. Leave unset when the cost is unknown.",
+        "description_key": "plugin.urmail-ai.config.cost_micros_per_thousand_tokens.description",
         "minimum": 0,
         "maximum": 1000000000
       }

@@ -211,3 +211,133 @@ func TestUserConfigSecretKVAndLegacyFallback(t *testing.T) {
 		t.Fatalf("expected secret:user_cfg:42 to return new APIKey, got found=%v err=%v cfg=%+v", found, err, gotNew)
 	}
 }
+
+func TestOpenAIReasoningModelPayloadAndBudget(t *testing.T) {
+	cfg := defaultPluginConfig()
+	cfg.Provider = ProviderOpenAI
+	cfg.Endpoint = "https://api.openai.com/v1"
+	cfg.Model = "o3-mini"
+	cfg.APIKey = "sk-test"
+
+	var capturedBody map[string]any
+	plat := newFakePlatform(cfg)
+	plat.httpFn = func(req HostHTTPRequest) (HostHTTPResponse, error) {
+		raw, _ := base64.StdEncoding.DecodeString(req.BodyB64)
+		_ = json.Unmarshal(raw, &capturedBody)
+		body := `{"choices":[{"message":{"content":"{\"bullets\":[\"Reasoning summary\"],\"todos\":[],\"key_dates\":[],\"language\":\"en\"}"}}],"usage":{"prompt_tokens":100,"completion_tokens":12000,"total_tokens":12100}}`
+		return HostHTTPResponse{Status: 200, BodyB64: base64.StdEncoding.EncodeToString([]byte(body))}, nil
+	}
+
+	app, _ := NewWASMPlugin(plat)
+	receipt := runTaskTest(t, app, "summary@1", "reasoning-1", operationInput{Body: "Quarterly review email."})
+	if receipt.Status != "completed" || receipt.Tokens != 12100 {
+		t.Fatalf("expected reasoning model task to complete without uncertain discard, got %+v", receipt)
+	}
+	if _, hasOld := capturedBody["max_tokens"]; hasOld {
+		t.Fatalf("reasoning model must not send max_tokens, got %v", capturedBody)
+	}
+	if _, hasNew := capturedBody["max_completion_tokens"]; !hasNew {
+		t.Fatalf("reasoning model must send max_completion_tokens, got %v", capturedBody)
+	}
+	if _, hasTemp := capturedBody["temperature"]; hasTemp {
+		t.Fatalf("reasoning model must omit temperature, got %v", capturedBody)
+	}
+}
+
+func TestAzureConfigurableAPIVersionAndRealConnectionTest(t *testing.T) {
+	ctx := context.Background()
+	cfg := defaultPluginConfig()
+	cfg.Provider = ProviderAzure
+	cfg.Endpoint = "https://my-resource.openai.azure.com"
+	cfg.AzureAPIVersion = "2025-01-01-preview"
+	cfg.Model = "gpt-4o-deploy"
+	cfg.APIKey = "az-key"
+
+	var lastURL string
+	status := 401
+	plat := newFakePlatform(cfg)
+	plat.httpFn = func(req HostHTTPRequest) (HostHTTPResponse, error) {
+		lastURL = req.URL
+		if req.Headers["api-key"] != "az-key" {
+			return HostHTTPResponse{Status: 401}, nil
+		}
+		if status != 200 {
+			return HostHTTPResponse{Status: status}, nil
+		}
+		body := `{"choices":[{"message":{"content":"pong"}}],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}`
+		return HostHTTPResponse{Status: 200, BodyB64: base64.StdEncoding.EncodeToString([]byte(body))}, nil
+	}
+
+	app, _ := NewWASMPlugin(plat)
+	// Must fail when Azure returns 401 (no longer a fake pass).
+	failResp := app.HandleAction(ctx, ActionRequest{ActionID: "test"})
+	if failResp.OK {
+		t.Fatalf("expected Azure test action to fail on HTTP 401, got %+v", failResp)
+	}
+	wantURL := "https://my-resource.openai.azure.com/openai/deployments/gpt-4o-deploy/chat/completions?api-version=2025-01-01-preview"
+	if lastURL != wantURL {
+		t.Fatalf("Azure URL = %q, want %q", lastURL, wantURL)
+	}
+
+	status = 200
+	okResp := app.HandleAction(ctx, ActionRequest{ActionID: "test"})
+	if !okResp.OK {
+		t.Fatalf("expected Azure test action to succeed on HTTP 200, got %+v", okResp)
+	}
+}
+
+func TestGeminiProviderCompletionAndModelTest(t *testing.T) {
+	ctx := context.Background()
+	cfg := defaultPluginConfig()
+	cfg.Provider = ProviderGemini
+	cfg.Endpoint = "https://generativelanguage.googleapis.com/v1beta"
+	cfg.Model = "gemini-2.5-flash"
+	cfg.APIKey = "gem-key"
+
+	var gotGenerateURL, gotAPIKey string
+	var gotBody map[string]any
+	plat := newFakePlatform(cfg)
+	plat.httpFn = func(req HostHTTPRequest) (HostHTTPResponse, error) {
+		gotAPIKey = req.Headers["x-goog-api-key"]
+		switch {
+		case req.Method == "GET" && strings.HasSuffix(req.URL, "/v1beta/models"):
+			body := `{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},{"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]}]}`
+			return HostHTTPResponse{Status: 200, BodyB64: base64.StdEncoding.EncodeToString([]byte(body))}, nil
+		case req.Method == "POST" && strings.Contains(req.URL, ":generateContent"):
+			gotGenerateURL = req.URL
+			raw, _ := base64.StdEncoding.DecodeString(req.BodyB64)
+			_ = json.Unmarshal(raw, &gotBody)
+			body := `{"candidates":[{"content":{"parts":[{"text":"thinking...","thought":true},{"text":"{\"bullets\":[\"Gemini summary\"],\"todos\":[],\"key_dates\":[],\"language\":\"en\"}"}]}}],"usageMetadata":{"promptTokenCount":15,"candidatesTokenCount":20,"thoughtsTokenCount":100,"totalTokenCount":135}}`
+			return HostHTTPResponse{Status: 200, BodyB64: base64.StdEncoding.EncodeToString([]byte(body))}, nil
+		default:
+			return HostHTTPResponse{Status: 404}, nil
+		}
+	}
+
+	app, _ := NewWASMPlugin(plat)
+	actResp := app.HandleAction(ctx, ActionRequest{ActionID: "test"})
+	if !actResp.OK {
+		t.Fatalf("expected Gemini test action OK, got %+v", actResp)
+	}
+	var actData struct {
+		Models []string `json:"models"`
+	}
+	_ = json.Unmarshal(actResp.Data, &actData)
+	if len(actData.Models) != 1 || actData.Models[0] != "gemini-2.5-flash" {
+		t.Fatalf("expected filtered generateContent models [gemini-2.5-flash], got %v", actData.Models)
+	}
+
+	receipt := runTaskTest(t, app, "summary@1", "gem-1", operationInput{Body: "Hello Gemini."})
+	if receipt.Status != "completed" || receipt.Tokens != 135 {
+		t.Fatalf("expected Gemini task completed with 135 tokens, got %+v", receipt)
+	}
+	if gotGenerateURL != "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent" {
+		t.Fatalf("unexpected Gemini generateContent URL: %q", gotGenerateURL)
+	}
+	if gotAPIKey != "gem-key" {
+		t.Fatalf("expected x-goog-api-key header, got %q", gotAPIKey)
+	}
+	if gotBody["systemInstruction"] == nil || gotBody["contents"] == nil {
+		t.Fatalf("expected systemInstruction and contents in Gemini body, got %v", gotBody)
+	}
+}

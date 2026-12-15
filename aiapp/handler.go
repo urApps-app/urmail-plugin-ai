@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +18,7 @@ type PluginConfig struct {
 	Provider                    string   `json:"provider"`
 	Endpoint                    string   `json:"endpoint"`
 	APIKey                      string   `json:"api_key"`
+	AzureAPIVersion             string   `json:"azure_api_version,omitempty"`
 	Model                       string   `json:"model"`
 	AllowPrivateEndpoint        bool     `json:"allow_private_endpoint"`
 	AllowedPrivateEndpoints     []string `json:"allowed_private_endpoints"`
@@ -34,6 +33,7 @@ func defaultPluginConfig() PluginConfig {
 	return PluginConfig{
 		Provider:            ProviderOpenAI,
 		Endpoint:            "https://api.openai.com/v1",
+		AzureAPIVersion:     defaultAzureAPIVersion,
 		Model:               "gpt-4o-mini",
 		EnableReadingAssist: true,
 		EnableWritingAssist: true,
@@ -43,13 +43,14 @@ func defaultPluginConfig() PluginConfig {
 }
 
 type userAIConfig struct {
-	UseCustom     bool   `json:"use_custom"`
-	Provider      string `json:"provider"`
-	Endpoint      string `json:"endpoint"`
-	Model         string `json:"model"`
-	APIKey        string `json:"api_key,omitempty"`
-	KeyConfigured bool   `json:"key_configured,omitempty"`
-	ClearAPIKey   bool   `json:"clear_api_key,omitempty"`
+	UseCustom       bool   `json:"use_custom"`
+	Provider        string `json:"provider"`
+	Endpoint        string `json:"endpoint"`
+	AzureAPIVersion string `json:"azure_api_version,omitempty"`
+	Model           string `json:"model"`
+	APIKey          string `json:"api_key,omitempty"`
+	KeyConfigured   bool   `json:"key_configured,omitempty"`
+	ClearAPIKey     bool   `json:"clear_api_key,omitempty"`
 }
 
 // WASMPlugin implements the urmail-ai WASM plugin lifecycle and HTTP handlers.
@@ -119,6 +120,9 @@ func (p *WASMPlugin) loadConfig(ctx context.Context) (PluginConfig, error) {
 	if cfg.Provider == "" {
 		cfg.Provider = ProviderOpenAI
 	}
+	if cfg.AzureAPIVersion == "" {
+		cfg.AzureAPIVersion = defaultAzureAPIVersion
+	}
 	if cfg.PersonalBYOKMode == "" {
 		cfg.PersonalBYOKMode = "public"
 	}
@@ -152,11 +156,18 @@ func (p *WASMPlugin) HandleAction(ctx context.Context, req ActionRequest) (resp 
 	if err != nil {
 		return ActionResponse{OK: false, Error: err.Error()}
 	}
+	if !isKnownProvider(cfg.Provider) {
+		return ActionResponse{OK: false, Error: "unsupported provider"}
+	}
+	if _, err := validateEndpointPolicy(cfg, cfg.Endpoint); err != nil {
+		return ActionResponse{OK: false, Error: err.Error()}
+	}
 	models, err := fetchModelsWithProvider(ctx, p.plat, providerConfig{
-		Kind:     cfg.Provider,
-		Endpoint: cfg.Endpoint,
-		Model:    cfg.Model,
-		APIKey:   cfg.APIKey,
+		Kind:            cfg.Provider,
+		Endpoint:        cfg.Endpoint,
+		AzureAPIVersion: cfg.AzureAPIVersion,
+		Model:           cfg.Model,
+		APIKey:          cfg.APIKey,
 	})
 	if err != nil {
 		return ActionResponse{OK: false, Error: "provider connection failed"}
@@ -227,10 +238,6 @@ func (p *WASMPlugin) OnDeactivate(_ context.Context) {
 	p.plat.Log("info", "urmail-ai deactivated", nil)
 }
 
-type widgetConfig struct {
-	ShowQuickPrompts *bool `json:"show_quick_prompts,omitempty"`
-}
-
 func (p *WASMPlugin) handleGetMailboxPreferences(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
 	mailboxID, ok := mailboxIDFromHeader(req.Headers)
 	if !ok {
@@ -286,11 +293,12 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 	}
 
 	toSave := userAIConfig{
-		UseCustom: incoming.UseCustom,
-		Provider:  strings.TrimSpace(incoming.Provider),
-		Endpoint:  strings.TrimSpace(incoming.Endpoint),
-		Model:     strings.TrimSpace(incoming.Model),
-		APIKey:    secret,
+		UseCustom:       incoming.UseCustom,
+		Provider:        strings.TrimSpace(incoming.Provider),
+		Endpoint:        strings.TrimSpace(incoming.Endpoint),
+		AzureAPIVersion: strings.TrimSpace(incoming.AzureAPIVersion),
+		Model:           strings.TrimSpace(incoming.Model),
+		APIKey:          secret,
 	}
 	if toSave.Provider == "" {
 		toSave.Provider = ProviderOpenAI
@@ -303,7 +311,7 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 
 	toSave.KeyConfigured = toSave.APIKey != ""
 	toSave.APIKey = ""
-	return jsonResponse(200, map[string]any{"ai": toSave})
+	return jsonResponse(200, toSave)
 }
 
 func userConfigSecretKVKey(mailboxID int64) string {
@@ -335,7 +343,7 @@ func (p *WASMPlugin) getUserConfig(ctx context.Context, mailboxID int64) (userAI
 
 func isOperationAllowed(cfg PluginConfig, op string) bool {
 	switch op {
-	case "summarize", "translate", "classify", "todos", "custom":
+	case "summarize", "translate", "classify":
 		return cfg.EnableReadingAssist
 	case "draft_new", "draft_reply", "polish":
 		return cfg.EnableWritingAssist
@@ -346,48 +354,12 @@ func isOperationAllowed(cfg PluginConfig, op string) bool {
 	}
 }
 
-func isPrivateOrLocalHost(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if h == "" || h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
-		return true
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
-	}
-	return false
-}
-
 func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {
-	ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
-	if ep == "" {
-		return errors.New("endpoint is required")
-	}
-	parsed, err := url.Parse(ep)
-	if err != nil || parsed.Hostname() == "" {
-		return errors.New("invalid endpoint URL")
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme != "https" && (!cfg.AllowPrivateEndpoint || scheme != "http") {
-		return errors.New("endpoint must use https")
-	}
-	if isPrivateOrLocalHost(parsed.Hostname()) {
-		if !cfg.AllowPrivateEndpoint {
-			return errors.New("private endpoints are not allowed")
-		}
-		if len(cfg.AllowedPrivateEndpoints) > 0 {
-			allowedMatch := false
-			for _, allowed := range cfg.AllowedPrivateEndpoints {
-				if strings.TrimRight(strings.TrimSpace(allowed), "/") == ep {
-					allowedMatch = true
-					break
-				}
-			}
-			if !allowedMatch {
-				return errors.New("endpoint is not in allowed_private_endpoints")
-			}
-		}
+	if _, err := validateEndpointPolicy(cfg, endpoint); err != nil {
+		return err
 	}
 	if cfg.PersonalBYOKMode == "approved" {
+		ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 		for _, allowed := range cfg.ApprovedBYOKEndpoints {
 			if strings.TrimRight(strings.TrimSpace(allowed), "/") == ep {
 				return nil
@@ -396,21 +368,6 @@ func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {
 		return errors.New("endpoint is not in approved_byok_endpoints")
 	}
 	return nil
-}
-
-func isCloudEndpoint(_ string, endpoint string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(endpoint))
-	if err != nil {
-		return true
-	}
-	host := strings.ToLower(parsed.Hostname())
-	if host == "localhost" || host == "host.docker.internal" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
-		return false
-	}
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
-		return false
-	}
-	return true
 }
 
 func mailboxIDFromHeader(headers map[string]string) (int64, bool) {
@@ -437,26 +394,6 @@ func decodeRequestJSON(bodyB64 string, dst any) error {
 		return err
 	}
 	return json.Unmarshal(raw, dst)
-}
-
-// mapProviderError converts provider failures into stable, user-safe API
-// errors. Upstream error text (host errors, response bodies) is never echoed to
-// callers because it may embed endpoint URLs or credentials.
-func mapProviderError(err error) PluginHTTPResponse {
-	switch {
-	case errors.Is(err, errProviderDisabled):
-		return jsonError(403, "AI_DISABLED", errProviderDisabled.Error())
-	case errors.Is(err, errProviderUnauth):
-		return jsonError(403, "AI_DISABLED", errProviderUnauth.Error())
-	case errors.Is(err, errProviderRateLimit):
-		return jsonError(429, "AI_RATE_LIMITED", errProviderRateLimit.Error())
-	case errors.Is(err, errInvalidRequest):
-		return jsonError(400, "INVALID_PARAMS", errInvalidRequest.Error())
-	case errors.Is(err, errInvalidResponse):
-		return jsonError(502, "AI_PROVIDER_UNREACHABLE", errInvalidResponse.Error())
-	default:
-		return jsonError(502, "AI_PROVIDER_UNREACHABLE", errProviderUnreachable.Error())
-	}
 }
 
 func jsonResponse(status int, payload any) PluginHTTPResponse {

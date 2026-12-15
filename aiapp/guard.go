@@ -1,6 +1,8 @@
 package aiapp
 
 import (
+	"errors"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -16,17 +18,11 @@ const (
 	maxRequestBodyB64 = 1 << 20
 	maxRequestPath    = 512
 	maxRequestQuery   = 4096
-	maxWidgetConfig   = 2048
-	maxFolderLen      = 512
 
-	maxUserEndpointLen = 2048
-	maxUserModelLen    = 256
-	maxUserAPIKeyLen   = 4096
-
-	// Render-meta filter bounds.
-	maxFilterPayload    = 256 << 10
-	maxBadgeMessageRune = 500
-	maxBadgeLabelRune   = 32
+	maxUserEndpointLen    = 2048
+	maxUserModelLen       = 256
+	maxUserAPIKeyLen      = 4096
+	maxAzureAPIVersionLen = 64
 )
 
 // BCP-47-ish language tag: 2–3 letter primary, optional 2–8 alnum subtags.
@@ -34,12 +30,24 @@ const (
 // into the system prompt (e.g. "zh-CN", "en", "pt-BR"; not "Simplified Chinese").
 var targetLanguageRE = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$`)
 
+var azureAPIVersionRE = regexp.MustCompile(`^[0-9A-Za-z._-]{1,64}$`)
+
 // validTargetLanguage reports whether s is a safe target-language hint.
 func validTargetLanguage(s string) bool {
 	if s == "" || len(s) > 32 || !utf8.ValidString(s) {
 		return false
 	}
 	return targetLanguageRE.MatchString(s)
+}
+
+func validAzureAPIVersion(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) > maxAzureAPIVersionLen {
+		return false
+	}
+	return azureAPIVersionRE.MatchString(s)
 }
 
 // validateRequestEnvelope applies cheap structural checks to an incoming
@@ -62,11 +70,67 @@ func validateRequestEnvelope(req PluginHTTPRequest) (string, bool) {
 
 func isKnownProvider(kind string) bool {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case ProviderOpenAI, ProviderAnthropic, ProviderAzure, ProviderOllama:
+	case ProviderOpenAI, ProviderAnthropic, ProviderAzure, ProviderOllama, ProviderGemini:
 		return true
 	default:
 		return false
 	}
+}
+
+func parseAndValidateEndpointURL(raw string) (*url.URL, string, error) {
+	ep := strings.TrimSpace(raw)
+	if ep == "" {
+		return nil, "", errors.New("endpoint is required")
+	}
+	if len(ep) > maxUserEndpointLen || strings.ContainsAny(ep, "\x00\r\n\t ") {
+		return nil, "", errors.New("invalid endpoint URL")
+	}
+	u, err := url.Parse(ep)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return nil, "", errors.New("invalid endpoint URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return nil, "", errors.New("invalid endpoint URL")
+	}
+	return u, strings.TrimRight(ep, "/"), nil
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	h := strings.ToLower(strings.TrimRight(strings.TrimSpace(host), "."))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") ||
+		h == "host.docker.internal" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
+		return true
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		addr = addr.Unmap()
+		return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified()
+	}
+	return false
+}
+
+// validateEndpointPolicy enforces identical URL and private-endpoint governance
+// rules across BYOK save, console connection test, and runtime task resolution.
+func validateEndpointPolicy(cfg PluginConfig, endpoint string) (isLocal bool, err error) {
+	parsed, ep, err := parseAndValidateEndpointURL(endpoint)
+	if err != nil {
+		return false, err
+	}
+	if isPrivateOrLocalHost(parsed.Hostname()) {
+		if !cfg.AllowPrivateEndpoint {
+			return false, errors.New("private endpoints are not allowed")
+		}
+		for _, allowed := range cfg.AllowedPrivateEndpoints {
+			if strings.TrimRight(strings.TrimSpace(allowed), "/") == ep {
+				return true, nil
+			}
+		}
+		return false, errors.New("endpoint is not in allowed_private_endpoints")
+	}
+	if strings.ToLower(parsed.Scheme) != "https" {
+		return false, errors.New("endpoint must use https")
+	}
+	return false, nil
 }
 
 // validateUserAIConfigFields checks the shape of a user-supplied BYOK config.
@@ -80,11 +144,7 @@ func validateUserAIConfigFields(c userAIConfig) string {
 		return "endpoint too long"
 	}
 	if ep := strings.TrimSpace(c.Endpoint); ep != "" {
-		if strings.ContainsAny(ep, "\x00\r\n\t ") {
-			return "invalid endpoint URL"
-		}
-		u, err := url.Parse(ep)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		if _, _, err := parseAndValidateEndpointURL(ep); err != nil {
 			return "invalid endpoint URL"
 		}
 	}
@@ -94,16 +154,8 @@ func validateUserAIConfigFields(c userAIConfig) string {
 	if len(c.APIKey) > maxUserAPIKeyLen || strings.ContainsAny(c.APIKey, "\x00\r\n") {
 		return "invalid api key"
 	}
+	if v := strings.TrimSpace(c.AzureAPIVersion); !validAzureAPIVersion(v) {
+		return "invalid azure api version"
+	}
 	return ""
-}
-
-func truncateRunes(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:max]) + "…"
 }

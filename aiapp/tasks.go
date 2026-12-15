@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
-	"strings"
 )
 
 // TaskRequest and TaskResponse use the ai.task@1 wire contract.
@@ -176,8 +174,14 @@ func (p *WASMPlugin) resolveTask(ctx context.Context, mailbox int64, op string, 
 	if err != nil || !isOperationAllowed(cfg, op) {
 		return providerConfig{}, taskResolution{}, nil, errProviderDisabled
 	}
-	selected := providerConfig{Kind: cfg.Provider, Endpoint: cfg.Endpoint, Model: cfg.Model, APIKey: cfg.APIKey}
-	r := taskResolution{Locality: "cloud", Payer: "company", MaxTokens: int64(size) + 8192}
+	selected := providerConfig{
+		Kind:            cfg.Provider,
+		Endpoint:        cfg.Endpoint,
+		AzureAPIVersion: cfg.AzureAPIVersion,
+		Model:           cfg.Model,
+		APIKey:          cfg.APIKey,
+	}
+	r := taskResolution{Locality: "cloud", Payer: "company"}
 	rate := cfg.CostMicrosPerThousandTokens
 	if rate != nil && (*rate < 0 || *rate > 1_000_000_000) {
 		return selected, r, nil, errInvalidRequest
@@ -190,33 +194,32 @@ func (p *WASMPlugin) resolveTask(ctx context.Context, mailbox int64, op string, 
 		if cfg.PersonalBYOKMode == "disabled" || validateBYOKGovernance(cfg, user.Endpoint) != nil {
 			return selected, r, nil, errProviderDisabled
 		}
-		selected = providerConfig{Kind: user.Provider, Endpoint: user.Endpoint, Model: user.Model, APIKey: user.APIKey}
+		selected = providerConfig{
+			Kind:            user.Provider,
+			Endpoint:        user.Endpoint,
+			AzureAPIVersion: user.AzureAPIVersion,
+			Model:           user.Model,
+			APIKey:          user.APIKey,
+		}
 		r.Payer = "personal"
 		rate = nil
 	}
-	u, err := url.Parse(selected.Endpoint)
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Fragment != "" || !isKnownProvider(selected.Kind) {
+	if !isKnownProvider(selected.Kind) {
 		return selected, r, nil, errInvalidRequest
 	}
 	// Only operator-approved private origins can receive content without cloud consent.
-	if !isCloudEndpoint(selected.Kind, selected.Endpoint) {
-		if !cfg.AllowPrivateEndpoint {
-			return selected, r, nil, errProviderDisabled
-		}
-		approved := false
-		for _, candidate := range cfg.AllowedPrivateEndpoints {
-			if strings.TrimRight(strings.TrimSpace(candidate), "/") == strings.TrimRight(strings.TrimSpace(selected.Endpoint), "/") {
-				approved = true
-				break
-			}
-		}
-		if !approved {
-			return selected, r, nil, errProviderDisabled
-		}
-		r.Locality = "local"
-	} else if u.Scheme != "https" {
-		return selected, r, nil, errInvalidRequest
+	isLocal, err := validateEndpointPolicy(cfg, selected.Endpoint)
+	if err != nil {
+		return selected, r, nil, errProviderDisabled
 	}
+	if isLocal {
+		r.Locality = "local"
+	}
+	outputCeiling := int64(8192)
+	if isReasoningBudgetModel(selected.Kind, selected.Model) {
+		outputCeiling = 32768
+	}
+	r.MaxTokens = int64(size) + outputCeiling
 	r.CostKnown = rate != nil
 	r.MaxCostMicros = taskCost(r.MaxTokens, rate)
 	data, _ := json.Marshal([]any{selected, r.Locality, r.Payer, rate, op})

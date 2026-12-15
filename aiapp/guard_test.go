@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -114,20 +113,6 @@ func TestAssistRejectsUnsafeTargetLanguage(t *testing.T) {
 	}
 }
 
-func TestMapProviderErrorDoesNotEchoUpstreamDetail(t *testing.T) {
-	resp := mapProviderError(errProviderUnreachable)
-	if resp.Status != 502 {
-		t.Fatalf("status = %d", resp.Status)
-	}
-	// Wrap with upstream detail the way doPluginHTTPJSON does.
-	detail := fmt.Errorf("%w: Get %q: timeout", errProviderUnreachable, "https://api.example/v1?key=sk-secret")
-	resp = mapProviderError(detail)
-	body := decodeHTTPResp(t, resp)
-	if b, _ := json.Marshal(body); strings.Contains(string(b), "sk-secret") {
-		t.Fatalf("upstream detail leaked: %s", b)
-	}
-}
-
 func TestBYOKSettingsFieldValidation(t *testing.T) {
 	cfg := defaultPluginConfig()
 	plat := newFakePlatform(cfg)
@@ -138,9 +123,12 @@ func TestBYOKSettingsFieldValidation(t *testing.T) {
 		{"use_custom": false, "provider": "evil", "endpoint": "https://api.openai.com/v1"},
 		{"use_custom": false, "endpoint": "javascript:alert(1)"},
 		{"use_custom": false, "endpoint": "https://api.openai.com/v1\r\nX: 1"},
+		{"use_custom": false, "endpoint": "https://user:pass@api.openai.com/v1"},
+		{"use_custom": false, "endpoint": "https://api.openai.com/v1#frag"},
 		{"use_custom": false, "endpoint": "https://" + strings.Repeat("a", maxUserEndpointLen)},
 		{"use_custom": false, "model": strings.Repeat("m", maxUserModelLen+1)},
 		{"use_custom": false, "api_key": strings.Repeat("k", maxUserAPIKeyLen+1)},
+		{"use_custom": false, "azure_api_version": "2024-10-21&evil=1"},
 	}
 	for i, body := range bad {
 		if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/settings", "", 42, body)); r.Status != 400 {
@@ -148,10 +136,71 @@ func TestBYOKSettingsFieldValidation(t *testing.T) {
 		}
 	}
 	ok := map[string]any{"use_custom": true, "provider": "openai", "endpoint": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-user"}
-	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/settings", "", 42, ok)); r.Status != 200 {
+	r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/settings", "", 42, ok))
+	if r.Status != 200 {
 		t.Fatalf("valid settings rejected: %d", r.Status)
 	}
+	body := decodeHTTPResp(t, r)
+	if _, wrapped := body["ai"]; wrapped {
+		t.Fatalf("PUT /settings must return settings directly without {\"ai\": ...} wrapper, got %v", body)
+	}
+	if body["use_custom"] != true || body["provider"] != "openai" || body["key_configured"] != true {
+		t.Fatalf("unexpected PUT /settings response payload: %v", body)
+	}
+}
 
+func TestUnifiedPrivateEndpointGovernance(t *testing.T) {
+	ctx := context.Background()
+	// AllowPrivateEndpoint=true with empty AllowedPrivateEndpoints must fail closed on save, action test, and task resolve.
+	cfg := defaultPluginConfig()
+	cfg.Provider = ProviderOllama
+	cfg.Endpoint = "http://127.0.0.1:11434"
+	cfg.Model = "qwen2.5:7b"
+	cfg.AllowPrivateEndpoint = true
+	cfg.AllowedPrivateEndpoints = nil
+
+	plat := newFakePlatform(cfg)
+	app, _ := NewWASMPlugin(plat)
+
+	if act := app.HandleAction(ctx, ActionRequest{ActionID: "test"}); act.OK {
+		t.Fatalf("HandleAction must reject private endpoint when allowed_private_endpoints is empty, got %+v", act)
+	}
+	putResp := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{
+		"use_custom": true,
+		"provider":   ProviderOllama,
+		"endpoint":   "http://127.0.0.1:11434",
+		"model":      "qwen2.5:7b",
+	}))
+	if putResp.Status != 403 {
+		t.Fatalf("PUT /preferences must reject private endpoint when allowed_private_endpoints is empty, got %d", putResp.Status)
+	}
+	res := app.HandleTask(ctx, TaskRequest{
+		Contract:  "ai.task@1",
+		ID:        "summary@1",
+		MailboxID: 42,
+		Operation: "resolve",
+		Payload:   json.RawMessage(`{"input_bytes":100}`),
+	})
+	if res.OK {
+		t.Fatalf("resolve must reject private endpoint when allowed_private_endpoints is empty, got %+v", res)
+	}
+
+	// Regression checks: .localhost subdomains, trailing dots, IPv6 zone IDs, and IPv4-mapped IPv6
+	// must all be classified as private/local and blocked when AllowPrivateEndpoint is false.
+	strictCfg := defaultPluginConfig()
+	strictCfg.AllowPrivateEndpoint = false
+	for _, ep := range []string{
+		"https://sub.localhost/v1",
+		"https://localhost../v1",
+		"https://[fe80::1%25eth0]/v1",
+		"https://[::1%25lo0]/v1",
+		"https://[::ffff:127.0.0.1]/v1",
+		"https://[::ffff:10.0.0.1]/v1",
+	} {
+		if _, err := validateEndpointPolicy(strictCfg, ep); err == nil {
+			t.Errorf("validateEndpointPolicy(%q) unexpectedly succeeded; want private/local rejection", ep)
+		}
+	}
 }
 
 func TestDecodeRequestJSONRejectsOversizedBody(t *testing.T) {

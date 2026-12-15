@@ -48,14 +48,6 @@ func validateOperationOutput(operation, raw string) (json.RawMessage, error) {
 			Category   string   `json:"category"`
 			Confidence *float64 `json:"confidence"`
 		}{}
-	case "todos":
-		value = &struct {
-			Items []struct {
-				Task     string  `json:"task"`
-				Assignee *string `json:"assignee"`
-				DueDate  *string `json:"due_date"`
-			} `json:"items"`
-		}{}
 	case "phishing":
 		value = &struct {
 			Score      *float64 `json:"score"`
@@ -81,11 +73,6 @@ func validateOperationOutput(operation, raw string) (json.RawMessage, error) {
 				Note string `json:"note"`
 			} `json:"changes"`
 			Tone string `json:"tone"`
-		}{}
-	case "custom":
-		value = &struct {
-			TaskType string `json:"task_type"`
-			Result   string `json:"result"`
 		}{}
 	default:
 		return nil, errInvalidRequest
@@ -140,21 +127,6 @@ func validateOperationOutput(operation, raw string) (json.RawMessage, error) {
 			return nil, errInvalidResponse
 		}
 	case *struct {
-		Items []struct {
-			Task     string  `json:"task"`
-			Assignee *string `json:"assignee"`
-			DueDate  *string `json:"due_date"`
-		} `json:"items"`
-	}:
-		if v.Items == nil {
-			return nil, errInvalidResponse
-		}
-		for _, item := range v.Items {
-			if strings.TrimSpace(item.Task) == "" || len(item.Task) > 2000 {
-				return nil, errInvalidResponse
-			}
-		}
-	case *struct {
 		Score      *float64 `json:"score"`
 		RiskLevel  string   `json:"risk_level"`
 		Reasons    []string `json:"reasons"`
@@ -190,18 +162,6 @@ func validateOperationOutput(operation, raw string) (json.RawMessage, error) {
 		Tone string `json:"tone"`
 	}:
 		if strings.TrimSpace(v.RevisedText) == "" || len(v.RevisedText) > 30000 {
-			return nil, errInvalidResponse
-		}
-	case *struct {
-		TaskType string `json:"task_type"`
-		Result   string `json:"result"`
-	}:
-		if strings.TrimSpace(v.Result) == "" || len(v.Result) > 30000 {
-			return nil, errInvalidResponse
-		}
-		switch v.TaskType {
-		case "extraction", "explanation", "summary", "translation", "draft", "other":
-		default:
 			return nil, errInvalidResponse
 		}
 	default:

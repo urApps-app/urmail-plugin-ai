@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -102,6 +103,33 @@ func parseWASMExports(raw []byte) (map[string]bool, error) {
 
 var semverRE = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
+type schemaAction struct {
+	ID       string `json:"id"`
+	LabelKey string `json:"label_key"`
+}
+
+type schemaSection struct {
+	ID       string         `json:"id"`
+	TitleKey string         `json:"title_key"`
+	Fields   []string       `json:"fields"`
+	XActions []schemaAction `json:"x-actions"`
+}
+
+type schemaProperty struct {
+	Type           string            `json:"type"`
+	TitleKey       string            `json:"title_key"`
+	DescriptionKey string            `json:"description_key"`
+	PlaceholderKey string            `json:"placeholder_key"`
+	Enum           []string          `json:"enum"`
+	XEnumLabelKeys map[string]string `json:"x-enum-label-keys"`
+}
+
+type jsonSchemaDoc struct {
+	XSections  []schemaSection           `json:"x-sections"`
+	XActions   []schemaAction            `json:"x-actions"`
+	Properties map[string]schemaProperty `json:"properties"`
+}
+
 func TestManifestValid(t *testing.T) {
 	raw, err := os.ReadFile("manifest.json")
 	if err != nil {
@@ -133,25 +161,16 @@ func TestManifestValid(t *testing.T) {
 			CallTimeoutMS int `json:"call_timeout_ms"`
 			MaxInstances  int `json:"max_instances"`
 		} `json:"wasm"`
-		BackendHooks []struct {
-			Hook             string `json:"hook"`
-			Type             string `json:"type"`
-			Priority         int    `json:"priority"`
-			TimeoutMS        int    `json:"timeout_ms"`
-			FailPolicy       string `json:"fail_policy"`
-			SecurityCritical bool   `json:"security_critical"`
-		} `json:"backend_hooks"`
-		Hooks    []json.RawMessage `json:"hooks"`
-		Routes   []json.RawMessage `json:"routes"`
-		Frontend *struct {
-			Entry       string   `json:"entry"`
-			Stylesheets []string `json:"stylesheets"`
-			RenderMode  string   `json:"render_mode"`
-		} `json:"frontend"`
-		UISlots        json.RawMessage `json:"ui_slots"`
-		NavPlacement   string          `json:"nav_placement"`
-		CommandActions json.RawMessage `json:"command_actions"`
-		HomeWidgets    json.RawMessage `json:"home_widgets"`
+		BackendHooks []json.RawMessage `json:"backend_hooks"`
+		Hooks        []json.RawMessage `json:"hooks"`
+		Routes       []json.RawMessage `json:"routes"`
+		Frontend     json.RawMessage   `json:"frontend"`
+		UISlots      json.RawMessage   `json:"ui_slots"`
+		NavPlacement string            `json:"nav_placement"`
+		CommandActs  json.RawMessage   `json:"command_actions"`
+		HomeWidgets  json.RawMessage   `json:"home_widgets"`
+		ConfigSchema jsonSchemaDoc     `json:"config_schema"`
+		UserSchema   jsonSchemaDoc     `json:"user_settings_schema"`
 	}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatalf("unmarshal manifest.json: %v", err)
@@ -175,7 +194,12 @@ func TestManifestValid(t *testing.T) {
 	if m.Name == "" {
 		t.Fatal("manifest.name must be non-empty")
 	}
-	if m.Compatibility == nil || m.Compatibility.CoreSDK != "^3.0.0" || m.Compatibility.HostABI != "^3.0.0" || m.Compatibility.HostAPI != "^1.0.0" || m.Compatibility.TestedUpTo != "2.4.0" {
+	if m.Compatibility == nil ||
+		m.Compatibility.CoreSDK != "^3.0.0" ||
+		m.Compatibility.HostABI != "^3.0.0" ||
+		m.Compatibility.HostAPI != "^1.0.0" ||
+		m.Compatibility.UrmailVersion != ">=2.0.0 <3.0.0" ||
+		m.Compatibility.TestedUpTo != "2.9.1" {
 		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
 	}
 	if m.Icon != "assets/icon.svg" {
@@ -193,8 +217,14 @@ func TestManifestValid(t *testing.T) {
 	if m.I18n == nil || m.I18n.Textdomain != "plugin:urmail-ai" || m.I18n.LocalesDir != "i18n" {
 		t.Fatalf("unexpected i18n config: %+v", m.I18n)
 	}
-	if len(m.BackendHooks) > 0 || m.Frontend != nil || len(m.Hooks) > 0 || len(m.Routes) > 0 {
+	if len(m.BackendHooks) > 0 || len(m.Frontend) > 0 || len(m.Hooks) > 0 || len(m.Routes) > 0 {
 		t.Fatal("AI tasks must be exposed only through the v5 contract")
+	}
+	if len(m.ConfigSchema.XActions) > 0 {
+		t.Fatal("config_schema must not declare duplicate root x-actions; keep test action in provider_credentials section only")
+	}
+	if len(m.ConfigSchema.XSections) == 0 || len(m.ConfigSchema.XSections[0].XActions) != 1 || m.ConfigSchema.XSections[0].XActions[0].ID != "test" {
+		t.Fatalf("expected single test action in provider_credentials section, got %+v", m.ConfigSchema.XSections)
 	}
 	var declarations struct {
 		Providers struct {
@@ -216,7 +246,7 @@ func TestManifestValid(t *testing.T) {
 	if len(wanted) > 0 {
 		t.Fatalf("missing tasks %v", wanted)
 	}
-	if len(m.UISlots) > 0 || m.NavPlacement != "" || len(m.CommandActions) > 0 || len(m.HomeWidgets) > 0 {
+	if len(m.UISlots) > 0 || m.NavPlacement != "" || len(m.CommandActs) > 0 || len(m.HomeWidgets) > 0 {
 		t.Fatal("deprecated v3 fields (ui_slots/nav_placement/command_actions/home_widgets) must be removed")
 	}
 }
@@ -236,9 +266,6 @@ func TestI18nCatalogsMatch(t *testing.T) {
 
 	zhPath := filepath.Join("i18n", "zh-CN.json")
 	zhRaw, err := os.ReadFile(zhPath)
-	if os.IsNotExist(err) {
-		return
-	}
 	if err != nil {
 		t.Fatalf("read %s: %v", zhPath, err)
 	}
@@ -247,9 +274,14 @@ func TestI18nCatalogsMatch(t *testing.T) {
 		t.Fatalf("unmarshal %s: %v", zhPath, err)
 	}
 
-	for k := range enMap {
-		if _, ok := zhMap[k]; !ok {
+	for k, v := range enMap {
+		if strings.TrimSpace(v) == "" {
+			t.Errorf("key %q has empty value in i18n/en.json", k)
+		}
+		if zv, ok := zhMap[k]; !ok {
 			t.Errorf("key %q present in i18n/en.json but missing from i18n/zh-CN.json", k)
+		} else if strings.TrimSpace(zv) == "" {
+			t.Errorf("key %q has empty value in i18n/zh-CN.json", k)
 		}
 	}
 	for k := range zhMap {
@@ -257,30 +289,94 @@ func TestI18nCatalogsMatch(t *testing.T) {
 			t.Errorf("key %q present in i18n/zh-CN.json but missing from i18n/en.json", k)
 		}
 	}
-	for _, required := range []string{
-		"plugin.ai.action.test",
-		"plugin.ai.action.test_ok",
-		"plugin.urmail_ai.slot.app",
-		"plugin.urmail-ai.widget.title",
-		"plugin.urmail-ai.widget.config.show_quick_prompts.title",
-		"plugin.urmail-ai.widget.empty.title",
-		"plugin.urmail-ai.widget.empty.description",
-		"plugin.urmail-ai.widget.empty.action",
-		"plugin.urmail-ai.widget.quota_value_limited",
-		"plugin.urmail-ai.widget.quota_value_unlimited",
-		"plugin.urmail-ai.widget.quota_subtitle",
-		"plugin.urmail-ai.widget.item.provider_model",
-		"plugin.urmail-ai.widget.item.summarize",
-		"plugin.urmail-ai.widget.item.draft",
-		"plugin.urmail-ai.widget.item.phishing",
-		"plugin.urmail-ai.widget.action.open_mail",
-		"plugin.urmail-ai.widget.action.settings",
-	} {
-		if _, ok := enMap[required]; !ok {
-			t.Errorf("required key %q missing from i18n/en.json", required)
+
+	requireKey := func(key string) {
+		t.Helper()
+		if _, ok := enMap[key]; !ok {
+			t.Errorf("required key %q missing from i18n/en.json", key)
 		}
-		if _, ok := zhMap[required]; !ok {
-			t.Errorf("required key %q missing from i18n/zh-CN.json", required)
+		if _, ok := zhMap[key]; !ok {
+			t.Errorf("required key %q missing from i18n/zh-CN.json", key)
 		}
 	}
+
+	for _, required := range []string{
+		"plugin.urmail-ai.name",
+		"plugin.urmail-ai.description",
+		"plugin.urmail-ai.readme",
+		"plugin.ai.action.test",
+		"plugin.ai.action.test_ok",
+		"error.AI_PERSONAL_BYOK_DISABLED",
+		"error.AI_ENDPOINT_FORBIDDEN",
+	} {
+		requireKey(required)
+	}
+
+	manifestRaw, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatalf("read manifest.json: %v", err)
+	}
+	var manifest struct {
+		Actions      []schemaAction `json:"actions"`
+		ConfigSchema jsonSchemaDoc  `json:"config_schema"`
+		UserSchema   jsonSchemaDoc  `json:"user_settings_schema"`
+	}
+	if err := json.Unmarshal(manifestRaw, &manifest); err != nil {
+		t.Fatalf("unmarshal manifest.json: %v", err)
+	}
+
+	for _, act := range manifest.Actions {
+		if act.LabelKey == "" {
+			t.Errorf("action %q missing label_key", act.ID)
+			continue
+		}
+		requireKey(act.LabelKey)
+	}
+
+	verifySchema := func(name string, doc jsonSchemaDoc, requireDesc bool) {
+		for _, sec := range doc.XSections {
+			if sec.TitleKey == "" {
+				t.Errorf("%s section %q missing title_key", name, sec.ID)
+			} else {
+				requireKey(sec.TitleKey)
+			}
+			for _, act := range sec.XActions {
+				if act.LabelKey == "" {
+					t.Errorf("%s section %q action %q missing label_key", name, sec.ID, act.ID)
+				} else {
+					requireKey(act.LabelKey)
+				}
+			}
+		}
+		for field, prop := range doc.Properties {
+			if prop.TitleKey == "" {
+				t.Errorf("%s property %q missing title_key", name, field)
+			} else {
+				requireKey(prop.TitleKey)
+			}
+			if requireDesc {
+				if prop.DescriptionKey == "" {
+					t.Errorf("%s property %q missing description_key", name, field)
+				} else {
+					requireKey(prop.DescriptionKey)
+				}
+			} else if prop.DescriptionKey != "" {
+				requireKey(prop.DescriptionKey)
+			}
+			if prop.PlaceholderKey != "" {
+				requireKey(prop.PlaceholderKey)
+			}
+			for _, opt := range prop.Enum {
+				key, ok := prop.XEnumLabelKeys[opt]
+				if !ok || key == "" {
+					t.Errorf("%s property %q enum option %q missing x-enum-label-keys entry", name, field, opt)
+					continue
+				}
+				requireKey(key)
+			}
+		}
+	}
+
+	verifySchema("config_schema", manifest.ConfigSchema, true)
+	verifySchema("user_settings_schema", manifest.UserSchema, false)
 }

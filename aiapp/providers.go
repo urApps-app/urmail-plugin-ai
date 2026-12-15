@@ -16,6 +16,11 @@ const (
 	ProviderAnthropic = "anthropic"
 	ProviderAzure     = "azure"
 	ProviderOllama    = "ollama"
+	ProviderGemini    = "gemini"
+
+	defaultAzureAPIVersion = "2024-10-21"
+	defaultGeminiEndpoint  = "https://generativelanguage.googleapis.com/v1beta"
+	defaultGeminiModel     = "gemini-2.5-flash"
 )
 
 var (
@@ -48,10 +53,35 @@ type completionResponse struct {
 }
 
 type providerConfig struct {
-	Kind     string
-	Endpoint string
-	Model    string
-	APIKey   string
+	Kind            string
+	Endpoint        string
+	AzureAPIVersion string
+	Model           string
+	APIKey          string
+}
+
+func isOpenAIReasoningModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	if idx := strings.LastIndexByte(m, '/'); idx >= 0 {
+		m = m[idx+1:]
+	}
+	for _, prefix := range []string{"o1", "o3", "o4", "gpt-5"} {
+		if m == prefix || strings.HasPrefix(m, prefix+"-") || strings.HasPrefix(m, prefix+"_") || strings.HasPrefix(m, prefix+".") {
+			return true
+		}
+	}
+	return false
+}
+
+func isReasoningBudgetModel(kind, model string) bool {
+	if isOpenAIReasoningModel(model) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(kind), ProviderGemini) {
+		m := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(model), "models/"))
+		return strings.HasPrefix(m, "gemini-2.5")
+	}
+	return false
 }
 
 func completeWithProvider(ctx context.Context, plat Platform, cfg providerConfig, req completionRequest) (completionResponse, error) {
@@ -70,6 +100,8 @@ func completeWithProvider(ctx context.Context, plat Platform, cfg providerConfig
 		return completeAzure(ctx, plat, cfg, req)
 	case ProviderOllama:
 		return completeOllama(ctx, plat, cfg, req)
+	case ProviderGemini:
+		return completeGemini(ctx, plat, cfg, req)
 	default:
 		return completionResponse{}, errInvalidRequest
 	}
@@ -85,12 +117,11 @@ func fetchModelsWithProvider(ctx context.Context, plat Platform, cfg providerCon
 	case ProviderAnthropic:
 		return fetchAnthropicModels(ctx, plat, cfg)
 	case ProviderAzure:
-		if cfg.Model != "" {
-			return []string{cfg.Model}, nil
-		}
-		return []string{}, nil
+		return fetchAzureModels(ctx, plat, cfg)
 	case ProviderOllama:
 		return fetchOllamaModels(ctx, plat, cfg)
+	case ProviderGemini:
+		return fetchGeminiModels(ctx, plat, cfg)
 	default:
 		return nil, errInvalidRequest
 	}
@@ -163,11 +194,21 @@ func completeOpenAI(ctx context.Context, plat Platform, cfg providerConfig, req 
 		"model":    req.Model,
 		"messages": req.Messages,
 	}
-	if req.MaxTokens > 0 {
-		body["max_tokens"] = req.MaxTokens
-	}
-	if req.Temperature != nil {
-		body["temperature"] = *req.Temperature
+	if isOpenAIReasoningModel(req.Model) {
+		maxOut := req.MaxTokens
+		if maxOut >= 2048 && maxOut < 16384 {
+			maxOut = 16384
+		}
+		if maxOut > 0 {
+			body["max_completion_tokens"] = maxOut
+		}
+	} else {
+		if req.MaxTokens > 0 {
+			body["max_tokens"] = req.MaxTokens
+		}
+		if req.Temperature != nil {
+			body["temperature"] = *req.Temperature
+		}
 	}
 	if req.JSONMode {
 		body["response_format"] = map[string]string{"type": "json_object"}
@@ -248,16 +289,33 @@ func completeAzure(ctx context.Context, plat Platform, cfg providerConfig, req c
 	endpoint := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
 	target := endpoint
 	if !strings.Contains(endpoint, "/chat/completions") {
-		target = fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=2024-06-01", endpoint, url.PathEscape(req.Model))
+		if strings.TrimSpace(req.Model) == "" {
+			return completionResponse{}, errInvalidRequest
+		}
+		apiVersion := strings.TrimSpace(cfg.AzureAPIVersion)
+		if apiVersion == "" || !validAzureAPIVersion(apiVersion) {
+			apiVersion = defaultAzureAPIVersion
+		}
+		target = fmt.Sprintf("%s/openai/deployments/%s/chat/completions?api-version=%s", endpoint, url.PathEscape(req.Model), url.QueryEscape(apiVersion))
 	}
 	body := map[string]any{
 		"messages": req.Messages,
 	}
-	if req.MaxTokens > 0 {
-		body["max_tokens"] = req.MaxTokens
-	}
-	if req.Temperature != nil {
-		body["temperature"] = *req.Temperature
+	if isOpenAIReasoningModel(req.Model) {
+		maxOut := req.MaxTokens
+		if maxOut >= 2048 && maxOut < 16384 {
+			maxOut = 16384
+		}
+		if maxOut > 0 {
+			body["max_completion_tokens"] = maxOut
+		}
+	} else {
+		if req.MaxTokens > 0 {
+			body["max_tokens"] = req.MaxTokens
+		}
+		if req.Temperature != nil {
+			body["temperature"] = *req.Temperature
+		}
 	}
 	if req.JSONMode {
 		body["response_format"] = map[string]string{"type": "json_object"}
@@ -271,6 +329,29 @@ func completeAzure(ctx context.Context, plat Platform, cfg providerConfig, req c
 		return completionResponse{}, err
 	}
 	return parseOpenAICompletion(raw)
+}
+
+func fetchAzureModels(ctx context.Context, plat Platform, cfg providerConfig) ([]string, error) {
+	model := strings.TrimSpace(cfg.Model)
+	if model == "" && !strings.Contains(cfg.Endpoint, "/chat/completions") {
+		return nil, errInvalidRequest
+	}
+	maxTokens := 8
+	if isOpenAIReasoningModel(model) {
+		maxTokens = 256
+	}
+	_, err := completeAzure(ctx, plat, cfg, completionRequest{
+		Model:     model,
+		Messages:  []chatMessage{{Role: "user", Content: "ping"}},
+		MaxTokens: maxTokens,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if model != "" {
+		return []string{model}, nil
+	}
+	return []string{}, nil
 }
 
 func anthropicBaseURL(endpoint string) string {
@@ -471,6 +552,187 @@ func fetchOllamaModels(ctx context.Context, plat Platform, cfg providerConfig) (
 		}
 	}
 	return models, nil
+}
+
+func geminiBaseURL(endpoint string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if trimmed == "" {
+		return defaultGeminiEndpoint
+	}
+	if strings.HasSuffix(trimmed, "/v1beta") || strings.HasSuffix(trimmed, "/v1") {
+		return trimmed
+	}
+	if parsed, err := url.Parse(trimmed); err == nil && (parsed.Path == "" || parsed.Path == "/") {
+		return trimmed + "/v1beta"
+	}
+	return trimmed
+}
+
+func normalizeGeminiModel(model string) string {
+	m := strings.TrimPrefix(strings.TrimSpace(model), "models/")
+	if m == "" {
+		return defaultGeminiModel
+	}
+	return m
+}
+
+func completeGemini(ctx context.Context, plat Platform, cfg providerConfig, req completionRequest) (completionResponse, error) {
+	base := geminiBaseURL(cfg.Endpoint)
+	model := normalizeGeminiModel(req.Model)
+	target := fmt.Sprintf("%s/models/%s:generateContent", base, url.PathEscape(model))
+
+	var sysParts []string
+	var contents []map[string]any
+	for _, m := range req.Messages {
+		if m.Role == "system" {
+			sysParts = append(sysParts, m.Content)
+			continue
+		}
+		role := "user"
+		if m.Role == "assistant" || m.Role == "model" {
+			role = "model"
+		}
+		contents = append(contents, map[string]any{
+			"role":  role,
+			"parts": []map[string]string{{"text": m.Content}},
+		})
+	}
+
+	body := map[string]any{
+		"contents": contents,
+	}
+	if len(sysParts) > 0 {
+		body["systemInstruction"] = map[string]any{
+			"parts": []map[string]string{{"text": strings.Join(sysParts, "\n\n")}},
+		}
+	}
+	genCfg := map[string]any{}
+	if req.MaxTokens > 0 {
+		maxOut := req.MaxTokens
+		if isReasoningBudgetModel(ProviderGemini, model) && maxOut >= 2048 && maxOut < 16384 {
+			maxOut = 16384
+		}
+		genCfg["maxOutputTokens"] = maxOut
+	}
+	if req.Temperature != nil {
+		genCfg["temperature"] = *req.Temperature
+	}
+	if req.JSONMode {
+		genCfg["responseMimeType"] = "application/json"
+	}
+	if len(genCfg) > 0 {
+		body["generationConfig"] = genCfg
+	}
+
+	headers := map[string]string{"Content-Type": "application/json"}
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		headers["x-goog-api-key"] = strings.TrimSpace(cfg.APIKey)
+	}
+	_, raw, err := doPluginHTTPJSON(ctx, plat, "POST", target, headers, body, 55000)
+	if err != nil {
+		return completionResponse{}, err
+	}
+	var parsed struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text    string `json:"text"`
+					Thought bool   `json:"thought"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
+			TotalTokenCount      int `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Candidates) == 0 {
+		return completionResponse{}, errInvalidResponse
+	}
+	var text strings.Builder
+	for _, part := range parsed.Candidates[0].Content.Parts {
+		if part.Thought {
+			continue
+		}
+		text.WriteString(part.Text)
+	}
+	out := strings.TrimSpace(text.String())
+	if out == "" {
+		return completionResponse{}, errInvalidResponse
+	}
+	outTokens := parsed.UsageMetadata.CandidatesTokenCount + parsed.UsageMetadata.ThoughtsTokenCount
+	total := parsed.UsageMetadata.TotalTokenCount
+	if total == 0 {
+		total = parsed.UsageMetadata.PromptTokenCount + outTokens
+	}
+	return completionResponse{
+		Content:      stripJSONCodeFence(out),
+		PromptTokens: parsed.UsageMetadata.PromptTokenCount,
+		OutputTokens: outTokens,
+		TotalTokens:  total,
+	}, nil
+}
+
+func fetchGeminiModels(ctx context.Context, plat Platform, cfg providerConfig) ([]string, error) {
+	base := geminiBaseURL(cfg.Endpoint)
+	headers := map[string]string{}
+	if strings.TrimSpace(cfg.APIKey) != "" {
+		headers["x-goog-api-key"] = strings.TrimSpace(cfg.APIKey)
+	}
+	_, raw, err := doPluginHTTPJSON(ctx, plat, "GET", base+"/models", headers, nil, 15000)
+	if err == nil {
+		var parsed struct {
+			Models []struct {
+				Name                       string   `json:"name"`
+				SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+			} `json:"models"`
+		}
+		if json.Unmarshal(raw, &parsed) == nil && len(parsed.Models) > 0 {
+			models := make([]string, 0, len(parsed.Models))
+			for _, m := range parsed.Models {
+				name := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+				if name == "" {
+					continue
+				}
+				if len(m.SupportedGenerationMethods) > 0 {
+					supportsGen := false
+					for _, method := range m.SupportedGenerationMethods {
+						if method == "generateContent" {
+							supportsGen = true
+							break
+						}
+					}
+					if !supportsGen {
+						continue
+					}
+				}
+				models = append(models, name)
+			}
+			if len(models) > 0 {
+				return models, nil
+			}
+		}
+	}
+	if errors.Is(err, errProviderUnauth) {
+		return nil, err
+	}
+	// Fallback: verify with minimal generateContent ping if /models is unsupported by a compatible gateway.
+	model := normalizeGeminiModel(cfg.Model)
+	maxTokens := 16
+	if isReasoningBudgetModel(ProviderGemini, model) {
+		maxTokens = 256
+	}
+	_, pingErr := completeGemini(ctx, plat, cfg, completionRequest{
+		Model:     model,
+		Messages:  []chatMessage{{Role: "user", Content: "ping"}},
+		MaxTokens: maxTokens,
+	})
+	if pingErr != nil {
+		return nil, pingErr
+	}
+	return []string{model}, nil
 }
 
 func stripJSONCodeFence(s string) string {
