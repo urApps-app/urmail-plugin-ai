@@ -115,25 +115,46 @@ func isPrivateOrLocalHost(host string) bool {
 
 // isAmbiguousNumericHost reports whether h is a numeric IP spelling that
 // netip.ParseAddr deliberately rejects (leading zeros, 0x hex, or an integer
-// form). Such hosts bypass naive "parse as IP, else DNS" logic.
+// form). Such hosts bypass naive "parse as IP, else DNS" logic. Only treat h
+// as an ambiguous numeric/hex IP when every dot-separated label is purely
+// decimal digits or a 0x-prefixed hex integer, so legitimate DNS hostnames
+// containing "0x" (such as api.0x.org) are not rejected.
 func isAmbiguousNumericHost(h string) bool {
 	if h == "" || strings.ContainsRune(h, ':') {
 		return false // IPv6 literals are handled by ParseAddr above
 	}
-	if strings.Contains(h, "0x") {
+	labels := strings.Split(strings.ToLower(h), ".")
+	for _, label := range labels {
+		if !isNumericOrHexLabel(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func isNumericOrHexLabel(label string) bool {
+	if label == "" {
+		return false
+	}
+	if strings.HasPrefix(label, "0x") {
+		if len(label) == 2 {
+			return false
+		}
+		for i := 2; i < len(label); i++ {
+			c := label[i]
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return false
+			}
+		}
 		return true
 	}
-	hasDigit := false
-	for _, c := range h {
-		if c >= '0' && c <= '9' {
-			hasDigit = true
-			continue
-		}
-		if c != '.' {
-			return false // a letter: a DNS name
+	for i := 0; i < len(label); i++ {
+		c := label[i]
+		if c < '0' || c > '9' {
+			return false
 		}
 	}
-	return hasDigit
+	return true
 }
 
 // isSensitiveAddr reports whether addr points into a loopback, private,

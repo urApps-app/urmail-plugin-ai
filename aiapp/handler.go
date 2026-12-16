@@ -263,12 +263,17 @@ func (p *WASMPlugin) purgeAllData(ctx context.Context) error {
 				}
 				break
 			}
+			deletedCount := 0
 			for _, key := range keys {
-				if err := p.plat.KVDelete(ctx, key); err != nil && firstErr == nil {
-					firstErr = err
+				if err := p.plat.KVDelete(ctx, key); err != nil {
+					if firstErr == nil {
+						firstErr = err
+					}
+					continue
 				}
+				deletedCount++
 			}
-			if len(keys) < listLimit {
+			if len(keys) < listLimit || deletedCount == 0 {
 				break
 			}
 		}
@@ -331,13 +336,21 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 		secret = existing.APIKey
 		inheritedKey = strings.TrimSpace(existing.APIKey) != ""
 	}
+	destinationChanged := normalizedUserProvider(incoming.Provider) != normalizedUserProvider(existing.Provider) ||
+		normalizedUserEndpoint(incoming.Provider, incoming.Endpoint) != normalizedUserEndpoint(existing.Provider, existing.Endpoint)
 	// A stored API key is bound to the provider and endpoint it was entered
 	// for. Never let a request with an empty api_key move that secret to a
-	// different destination; changing either field requires re-entering it.
-	// This keeps a mailbox identity mix-up from turning into API-key theft.
-	if inheritedKey && (normalizedUserProvider(incoming.Provider) != normalizedUserProvider(existing.Provider) ||
-		normalizedUserEndpoint(incoming.Endpoint) != normalizedUserEndpoint(existing.Endpoint)) {
-		return jsonError(400, "API_KEY_REENTRY_REQUIRED", "re-enter api key to change provider or endpoint")
+	// different destination; changing either field while BYOK is enabled
+	// requires re-entering it. This keeps a mailbox identity mix-up from
+	// turning into API-key theft.
+	if inheritedKey && destinationChanged {
+		if incoming.UseCustom {
+			return jsonError(400, "API_KEY_REENTRY_REQUIRED", "re-enter api key to change provider or endpoint")
+		}
+		// Disabling BYOK (e.g. {"use_custom": false} without re-sending
+		// provider/endpoint) succeeds cleanly, while dropping the inherited
+		// secret so it is never bound to a different destination in storage.
+		secret = ""
 	}
 
 	toSave := userAIConfig{
@@ -478,8 +491,25 @@ func normalizedUserProvider(provider string) string {
 	return p
 }
 
-func normalizedUserEndpoint(endpoint string) string {
-	return strings.TrimRight(strings.TrimSpace(endpoint), "/")
+func defaultProviderEndpoint(provider string) string {
+	switch normalizedUserProvider(provider) {
+	case ProviderOpenAI:
+		return "https://api.openai.com/v1"
+	case ProviderAnthropic:
+		return "https://api.anthropic.com"
+	case ProviderGemini:
+		return defaultGeminiEndpoint
+	default:
+		return ""
+	}
+}
+
+func normalizedUserEndpoint(provider, endpoint string) string {
+	ep := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if ep == "" {
+		return defaultProviderEndpoint(provider)
+	}
+	return ep
 }
 
 func decodeRequestJSON(bodyB64 string, dst any) error {

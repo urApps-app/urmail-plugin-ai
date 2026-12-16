@@ -354,7 +354,6 @@ func TestBYOKStoredKeyRequiresReentryToChangeDestination(t *testing.T) {
 	bad := []map[string]any{
 		{"use_custom": true, "provider": ProviderOpenAI, "endpoint": "https://attacker.example/v1", "model": "gpt-4o-mini"},
 		{"use_custom": true, "provider": ProviderAnthropic, "endpoint": "https://api.openai.com/v1", "model": "claude-3-5-sonnet-latest"},
-		{"use_custom": false, "provider": ProviderOpenAI, "endpoint": "https://attacker.example/v1", "model": "gpt-4o-mini"},
 	}
 	for i, body := range bad {
 		r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, body))
@@ -365,6 +364,23 @@ func TestBYOKStoredKeyRequiresReentryToChangeDestination(t *testing.T) {
 	got, _, _ := app.getUserConfig(ctx, 42)
 	if got.Endpoint != "https://api.openai.com/v1" || got.Provider != ProviderOpenAI || got.APIKey != "sk-victim-key" {
 		t.Fatalf("rejected request mutated stored config: %+v", got)
+	}
+
+	// Disabling BYOK with only {"use_custom": false} must succeed cleanly.
+	// Because the empty endpoint normalizes to OpenAI's default endpoint, the
+	// stored key is preserved and re-enabling on the default endpoint works.
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{"use_custom": false})); r.Status != 200 {
+		t.Fatalf("disable BYOK with minimal payload: got %d", r.Status)
+	}
+	got, _, _ = app.getUserConfig(ctx, 42)
+	if got.UseCustom || got.APIKey != "sk-victim-key" {
+		t.Fatalf("disable BYOK unexpected stored config: %+v", got)
+	}
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{
+		"use_custom": true, "provider": ProviderOpenAI,
+		"endpoint": "https://api.openai.com/v1", "model": "gpt-4o-mini",
+	})); r.Status != 200 {
+		t.Fatalf("re-enable BYOK on canonical default endpoint: got %d", r.Status)
 	}
 
 	// Same destination: an empty api_key keeps working (e.g. changing model).
@@ -378,6 +394,39 @@ func TestBYOKStoredKeyRequiresReentryToChangeDestination(t *testing.T) {
 	got, _, _ = app.getUserConfig(ctx, 42)
 	if got.APIKey != "sk-victim-key" || got.Model != "gpt-4o" || got.Endpoint != "https://api.openai.com/v1/" {
 		t.Fatalf("same-endpoint update did not retain key/model: %+v", got)
+	}
+
+	// Disabling BYOK while changing endpoint succeeds cleanly (no 400), but
+	// drops the inherited secret so a two-step toggle cannot steal the key.
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{
+		"use_custom": false, "provider": ProviderOpenAI,
+		"endpoint": "https://attacker.example/v1", "model": "gpt-4o-mini",
+	})); r.Status != 200 {
+		t.Fatalf("disable BYOK with different endpoint: got %d", r.Status)
+	}
+	got, _, _ = app.getUserConfig(ctx, 42)
+	if got.UseCustom || got.APIKey != "" {
+		t.Fatalf("disable BYOK with different endpoint must clear inherited key: %+v", got)
+	}
+
+	// Seed a custom endpoint, then disable BYOK with only {"use_custom": false}.
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{
+		"use_custom": true, "provider": ProviderOpenAI,
+		"endpoint": "https://custom.example/v1", "model": "gpt-4o-mini", "api_key": "sk-custom-key",
+	})); r.Status != 200 {
+		t.Fatalf("seed custom endpoint: got %d", r.Status)
+	}
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{"use_custom": false})); r.Status != 200 {
+		t.Fatalf("disable BYOK from custom endpoint with minimal payload: got %d", r.Status)
+	}
+	got, _, _ = app.getUserConfig(ctx, 42)
+	if got.UseCustom || got.APIKey != "" {
+		t.Fatalf("disable BYOK from custom endpoint must succeed and drop old key: %+v", got)
+	}
+
+	// Re-seed and verify moving the key while enabled requires re-entering it.
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, base)); r.Status != 200 {
+		t.Fatalf("re-seed PUT: got %d", r.Status)
 	}
 
 	// Moving the key requires explicitly re-entering it.
@@ -410,11 +459,12 @@ func TestBYOKStoredKeyRequiresReentryToChangeDestination(t *testing.T) {
 func TestAmbiguousNumericHostsArePrivate(t *testing.T) {
 	// Numeric IP spellings that netip rejects must not slip through as "DNS names".
 	for _, h := range []string{
-		"2130706433",       // decimal integer form of 127.0.0.1
-		"0177.0.0.1",       // octal form
-		"0177.000.000.001", // octal with leading zeros
-		"0x7f.0.0.1",       // hex form
-		"0x7f000001",       // hex integer form
+		"2130706433",           // decimal integer form of 127.0.0.1
+		"0177.0.0.1",           // octal form
+		"0177.000.000.001",     // octal with leading zeros
+		"0x7f.0.0.1",           // hex form
+		"0x7f.0x00.0x00.0x01",  // all-hex dotted form
+		"0x7f000001",           // hex integer form
 	} {
 		if !isPrivateOrLocalHost(h) {
 			t.Fatalf("numeric host %q must be treated as private", h)
@@ -426,8 +476,8 @@ func TestAmbiguousNumericHostsArePrivate(t *testing.T) {
 			t.Fatalf("reserved address %q must be treated as private", h)
 		}
 	}
-	// Ordinary public DNS names and public addresses stay allowed.
-	for _, h := range []string{"api.openai.com", "generativelanguage.googleapis.com", "8.8.8.8", "2606:4700:4700::1111"} {
+	// Ordinary public DNS names (including ones containing "0x") and public addresses stay allowed.
+	for _, h := range []string{"api.openai.com", "api.0x.org", "0x.org", "generativelanguage.googleapis.com", "8.8.8.8", "2606:4700:4700::1111"} {
 		if isPrivateOrLocalHost(h) {
 			t.Fatalf("public host %q must not be treated as private", h)
 		}

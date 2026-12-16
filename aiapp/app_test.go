@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -438,5 +440,50 @@ func TestOnDeactivateWithoutPurgeKeepsKV(t *testing.T) {
 
 	if _, ok := plat.kv[userConfigSecretKVKey(9)]; !ok {
 		t.Fatal("without purge_data the stored BYOK config must be retained")
+	}
+}
+
+type failingDeletePlatform struct {
+	*fakePlatform
+	listCalls int
+	deleteErr error
+}
+
+func (f *failingDeletePlatform) KVList(ctx context.Context, prefix string, limit int) ([]string, error) {
+	f.listCalls++
+	keys, err := f.fakePlatform.KVList(ctx, prefix, limit)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && len(keys) > limit {
+		keys = keys[:limit]
+	}
+	return keys, nil
+}
+
+func (f *failingDeletePlatform) KVDelete(context.Context, string) error {
+	return f.deleteErr
+}
+
+func TestPurgeAllDataTerminatesOnKVDeleteError(t *testing.T) {
+	ctx := context.Background()
+	base := newFakePlatform(defaultPluginConfig())
+	// Seed more than listLimit (100) keys under a single prefix so a naive
+	// loop would re-fetch the same full page forever when KVDelete fails.
+	for i := 0; i < 120; i++ {
+		_ = base.KVPut(ctx, fmt.Sprintf("secret:task:1:%03d", i), []byte(`{"status":"completed"}`), 0)
+	}
+	plat := &failingDeletePlatform{
+		fakePlatform: base,
+		deleteErr:    errors.New("kv delete failed"),
+	}
+	app, _ := NewWASMPlugin(plat)
+
+	err := app.purgeAllData(ctx)
+	if !errors.Is(err, plat.deleteErr) {
+		t.Fatalf("purgeAllData() error = %v, want %v", err, plat.deleteErr)
+	}
+	if plat.listCalls != len(purgePrefixes) {
+		t.Fatalf("expected exactly %d KVList calls (one per prefix), got %d", len(purgePrefixes), plat.listCalls)
 	}
 }

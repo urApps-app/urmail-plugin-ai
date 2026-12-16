@@ -185,6 +185,9 @@ func TestManifestValid(t *testing.T) {
 	if !semverRE.MatchString(m.Version) {
 		t.Fatalf("manifest.version = %q, want MAJOR.MINOR.PATCH", m.Version)
 	}
+	if m.Version != "4.2.1" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "4.2.1")
+	}
 	if m.Kind != "plugin" {
 		t.Fatalf("manifest.kind = %q, want %q", m.Kind, "plugin")
 	}
