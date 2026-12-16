@@ -286,10 +286,20 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 		return jsonError(503, "AI_UNAVAILABLE", "preferences unavailable")
 	}
 	secret := strings.TrimSpace(incoming.APIKey)
+	inheritedKey := false
 	if incoming.ClearAPIKey {
 		secret = ""
 	} else if secret == "" {
 		secret = existing.APIKey
+		inheritedKey = strings.TrimSpace(existing.APIKey) != ""
+	}
+	// A stored API key is bound to the provider and endpoint it was entered
+	// for. Never let a request with an empty api_key move that secret to a
+	// different destination; changing either field requires re-entering it.
+	// This keeps a mailbox identity mix-up from turning into API-key theft.
+	if inheritedKey && (normalizedUserProvider(incoming.Provider) != normalizedUserProvider(existing.Provider) ||
+		normalizedUserEndpoint(incoming.Endpoint) != normalizedUserEndpoint(existing.Endpoint)) {
+		return jsonError(400, "API_KEY_REENTRY_REQUIRED", "re-enter api key to change provider or endpoint")
 	}
 
 	toSave := userAIConfig{
@@ -370,16 +380,55 @@ func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {
 	return nil
 }
 
+const mailboxIDHeader = "X-Urmail-Mailbox-ID"
+
+// mailboxIDFromHeader returns the mailbox identity asserted by the core bridge.
+// The value is trusted only because the authenticated core bridge overwrites
+// X-Urmail-Mailbox-ID with the session's mailbox id and strips every
+// client-supplied X-Urmail-* header before forwarding the call; the plugin host
+// likewise allowlists public-route headers and drops identity headers. Enforce
+// the plugin side of that contract strictly: look up the exact spelling the
+// bridge emits instead of matching case-insensitively, so an attacker-supplied
+// differently-cased duplicate can never win map iteration order. Other
+// casings are ignored, never merged into the trusted value. When the bridge's
+// companion X-Mailbox-ID header is present it must agree, otherwise the
+// request is rejected as ambiguous.
 func mailboxIDFromHeader(headers map[string]string) (int64, bool) {
-	for k, v := range headers {
-		if strings.EqualFold(k, "X-Urmail-Mailbox-ID") {
-			id, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
-			if err == nil && id > 0 {
-				return id, true
-			}
+	raw, ok := headers[mailboxIDHeader]
+	if !ok {
+		return 0, false
+	}
+	id, ok := parseMailboxID(raw)
+	if !ok {
+		return 0, false
+	}
+	if rawCompanion, present := headers["X-Mailbox-ID"]; present {
+		companion, ok := parseMailboxID(rawCompanion)
+		if !ok || companion != id {
+			return 0, false
 		}
 	}
-	return 0, false
+	return id, true
+}
+
+func parseMailboxID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+func normalizedUserProvider(provider string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" {
+		return ProviderOpenAI
+	}
+	return p
+}
+
+func normalizedUserEndpoint(endpoint string) string {
+	return strings.TrimRight(strings.TrimSpace(endpoint), "/")
 }
 
 func decodeRequestJSON(bodyB64 string, dst any) error {

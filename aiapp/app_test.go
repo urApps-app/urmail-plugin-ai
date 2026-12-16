@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -88,7 +89,12 @@ func makeHTTPReq(method, path, query string, mailboxID int64, body any) PluginHT
 	}
 	headers := map[string]string{}
 	if mailboxID > 0 {
-		headers["X-Urmail-Mailbox-ID"] = "42"
+		// Mirror the headers injected by the authenticated core mailbox bridge.
+		mailbox := strconv.FormatInt(mailboxID, 10)
+		headers["X-Urmail-Mailbox-ID"] = mailbox
+		headers["X-Mailbox-ID"] = mailbox
+		headers["X-Urmail-Tenant-ID"] = "1"
+		headers["X-Tenant-ID"] = "1"
 	}
 	return PluginHTTPRequest{
 		Method:  method,

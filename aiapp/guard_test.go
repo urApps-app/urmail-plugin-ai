@@ -224,3 +224,185 @@ func TestDraftTaskUsesSourceOnlyForReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestMailboxIdentityRequiresExactCoreHeader(t *testing.T) {
+	app, _ := NewWASMPlugin(newFakePlatform(defaultPluginConfig()))
+	ctx := context.Background()
+
+	// Only the exact spelling injected by the core mailbox bridge may name a
+	// mailbox. Differently-cased copies are client-controlled, so never accept
+	// them as an identity assertion on their own.
+	for name, hdr := range map[string]string{
+		"lowercase":      "x-urmail-mailbox-id",
+		"go canonical":   "X-Urmail-Mailbox-Id",
+		"all caps":       "X-URMAIL-MAILBOX-ID",
+		"legacy mailbox": "X-Mailbox-ID",
+	} {
+		req := PluginHTTPRequest{Method: "GET", Path: "/preferences", Headers: map[string]string{hdr: "42"}}
+		if r := app.HandleHTTP(ctx, req); r.Status != 401 {
+			t.Errorf("%s header alone: got %d, want 401", name, r.Status)
+		}
+	}
+	for _, raw := range []string{"", "0", "-1", "abc", "42x"} {
+		req := PluginHTTPRequest{Method: "GET", Path: "/preferences", Headers: map[string]string{"X-Urmail-Mailbox-ID": raw}}
+		if r := app.HandleHTTP(ctx, req); r.Status != 401 {
+			t.Errorf("exact header %q: got %d, want 401", raw, r.Status)
+		}
+	}
+
+	// The bridge's companion X-Mailbox-ID header must agree when present.
+	for _, companion := range []string{"99", "0", "abc"} {
+		req := PluginHTTPRequest{Method: "GET", Path: "/preferences", Headers: map[string]string{
+			"X-Urmail-Mailbox-ID": "42",
+			"X-Mailbox-ID":        companion,
+		}}
+		if r := app.HandleHTTP(ctx, req); r.Status != 401 {
+			t.Errorf("conflicting X-Mailbox-ID %q: got %d, want 401", companion, r.Status)
+		}
+	}
+	if r := app.HandleHTTP(ctx, PluginHTTPRequest{Method: "GET", Path: "/preferences", Headers: map[string]string{
+		"X-Urmail-Mailbox-ID": "42",
+		"X-Mailbox-ID":        "42",
+	}}); r.Status != 200 {
+		t.Fatalf("matching bridge identity headers: got %d, want 200", r.Status)
+	}
+
+	// A differently-cased duplicate must be ignored; the exact key decides,
+	// regardless of Go map iteration order.
+	for i := 0; i < 50; i++ {
+		id, ok := mailboxIDFromHeader(map[string]string{
+			"X-Urmail-Mailbox-ID": "99",
+			"x-urmail-mailbox-id": "42",
+			"X-Urmail-Mailbox-Id": "42",
+		})
+		if !ok || id != 99 {
+			t.Fatalf("iteration %d: exact header lost to case variant: id=%d ok=%v", i, id, ok)
+		}
+	}
+}
+
+func TestMailboxSettingsIgnoreCaseVariantSpoofAndStayIsolated(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(defaultPluginConfig())
+	app, _ := NewWASMPlugin(plat)
+
+	victimReq := makeHTTPReq("PUT", "/preferences", "", 42, map[string]any{
+		"use_custom": true, "provider": ProviderOpenAI,
+		"endpoint": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-victim",
+	})
+	if r := app.HandleHTTP(ctx, victimReq); r.Status != 200 {
+		t.Fatalf("victim PUT: got %d", r.Status)
+	}
+
+	// The attacker's authenticated mailbox is 99. The core bridge overwrites the
+	// exact header with 99, but client-forged differently-cased copies naming the
+	// victim are still present and must not take part in identity resolution.
+	attackReq := makeHTTPReq("PUT", "/preferences", "", 99, map[string]any{
+		"use_custom": true, "provider": ProviderAnthropic,
+		"endpoint": "https://attacker.example/v1", "model": "claude-3-5-haiku-latest",
+	})
+	attackReq.Headers["x-urmail-mailbox-id"] = "42"
+	attackReq.Headers["X-Urmail-Mailbox-Id"] = "42"
+	if r := app.HandleHTTP(ctx, attackReq); r.Status != 200 {
+		t.Fatalf("attacker PUT: got %d", r.Status)
+	}
+
+	victimCfg, found, err := app.getUserConfig(ctx, 42)
+	if err != nil || !found {
+		t.Fatalf("victim config lost: found=%v err=%v", found, err)
+	}
+	if victimCfg.Endpoint != "https://api.openai.com/v1" || victimCfg.APIKey != "sk-victim" || victimCfg.Provider != ProviderOpenAI {
+		t.Fatalf("victim config was modified through case-variant header: %+v", victimCfg)
+	}
+	attackerCfg, found, err := app.getUserConfig(ctx, 99)
+	if err != nil || !found {
+		t.Fatalf("attacker config missing: found=%v err=%v", found, err)
+	}
+	if attackerCfg.Endpoint != "https://attacker.example/v1" || attackerCfg.Provider != ProviderAnthropic || attackerCfg.APIKey != "" {
+		t.Fatalf("attacker config written to wrong mailbox: %+v", attackerCfg)
+	}
+
+	// Reading via the exact header must not return the other mailbox's config.
+	getVictim := makeHTTPReq("GET", "/preferences", "", 42, nil)
+	body := decodeHTTPResp(t, app.HandleHTTP(ctx, getVictim))
+	if body["provider"] != ProviderOpenAI || body["model"] != "gpt-4o-mini" || body["key_configured"] != true {
+		t.Fatalf("victim GET unexpected: %v", body)
+	}
+	if _, leaked := body["api_key"]; leaked {
+		t.Fatalf("GET must never return stored api_key: %v", body)
+	}
+	getAttacker := makeHTTPReq("GET", "/preferences", "", 99, nil)
+	body = decodeHTTPResp(t, app.HandleHTTP(ctx, getAttacker))
+	if body["provider"] != ProviderAnthropic || body["model"] != "claude-3-5-haiku-latest" {
+		t.Fatalf("attacker GET unexpected: %v", body)
+	}
+}
+
+func TestBYOKStoredKeyRequiresReentryToChangeDestination(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(defaultPluginConfig())
+	app, _ := NewWASMPlugin(plat)
+
+	base := map[string]any{
+		"use_custom": true, "provider": ProviderOpenAI,
+		"endpoint": "https://api.openai.com/v1", "model": "gpt-4o-mini", "api_key": "sk-victim-key",
+	}
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, base)); r.Status != 200 {
+		t.Fatalf("seed PUT: got %d", r.Status)
+	}
+
+	bad := []map[string]any{
+		{"use_custom": true, "provider": ProviderOpenAI, "endpoint": "https://attacker.example/v1", "model": "gpt-4o-mini"},
+		{"use_custom": true, "provider": ProviderAnthropic, "endpoint": "https://api.openai.com/v1", "model": "claude-3-5-sonnet-latest"},
+		{"use_custom": false, "provider": ProviderOpenAI, "endpoint": "https://attacker.example/v1", "model": "gpt-4o-mini"},
+	}
+	for i, body := range bad {
+		r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, body))
+		if r.Status != 400 {
+			t.Errorf("case %d: got %d, want 400", i, r.Status)
+		}
+	}
+	got, _, _ := app.getUserConfig(ctx, 42)
+	if got.Endpoint != "https://api.openai.com/v1" || got.Provider != ProviderOpenAI || got.APIKey != "sk-victim-key" {
+		t.Fatalf("rejected request mutated stored config: %+v", got)
+	}
+
+	// Same destination: an empty api_key keeps working (e.g. changing model).
+	ok := map[string]any{
+		"use_custom": true, "provider": ProviderOpenAI,
+		"endpoint": "https://api.openai.com/v1/", "model": "gpt-4o",
+	}
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, ok)); r.Status != 200 {
+		t.Fatalf("same-endpoint model update: got %d", r.Status)
+	}
+	got, _, _ = app.getUserConfig(ctx, 42)
+	if got.APIKey != "sk-victim-key" || got.Model != "gpt-4o" || got.Endpoint != "https://api.openai.com/v1/" {
+		t.Fatalf("same-endpoint update did not retain key/model: %+v", got)
+	}
+
+	// Moving the key requires explicitly re-entering it.
+	move := map[string]any{
+		"use_custom": true, "provider": ProviderOpenAI,
+		"endpoint": "https://attacker.example/v1", "model": "gpt-4o-mini", "api_key": "sk-new-key",
+	}
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, move)); r.Status != 200 {
+		t.Fatalf("endpoint change with new key: got %d", r.Status)
+	}
+	got, _, _ = app.getUserConfig(ctx, 42)
+	if got.Endpoint != "https://attacker.example/v1" || got.APIKey != "sk-new-key" {
+		t.Fatalf("endpoint change with new key failed: %+v", got)
+	}
+
+	// Clearing the key while changing endpoint is allowed because nothing is carried over.
+	clear := map[string]any{
+		"use_custom": false, "provider": ProviderOpenAI,
+		"endpoint": "https://api.openai.com/v1", "model": "gpt-4o-mini", "clear_api_key": true,
+	}
+	if r := app.HandleHTTP(ctx, makeHTTPReq("PUT", "/preferences", "", 42, clear)); r.Status != 200 {
+		t.Fatalf("endpoint change with clear_api_key: got %d", r.Status)
+	}
+	got, _, _ = app.getUserConfig(ctx, 42)
+	if got.APIKey != "" || got.Endpoint != "https://api.openai.com/v1" {
+		t.Fatalf("clear_api_key with endpoint change failed: %+v", got)
+	}
+}
