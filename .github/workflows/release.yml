@@ -16,6 +16,9 @@ env:
 
 jobs:
   release:
+    # Signing requires a protected release environment configured with
+    # required reviewers; workflow_dispatch from a branch can never reach it.
+    environment: official-release
     runs-on: ubuntu-latest
     permissions:
       contents: write # create/upload the GitHub Release asset
@@ -81,6 +84,9 @@ jobs:
         run: go test -count=1 -race -v ./...
 
       - name: Pack and sign .urplug
+        # The official signing key must only ever run for tag pushes from the
+        # protected workflow; a manual workflow_dispatch build is not a release.
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           URMAIL_OFFICIAL_SIGNING_KEY: ${{ secrets.URMAIL_OFFICIAL_SIGNING_KEY }}
         run: |

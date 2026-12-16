@@ -103,10 +103,71 @@ func isPrivateOrLocalHost(host string) bool {
 		return true
 	}
 	if addr, err := netip.ParseAddr(h); err == nil {
-		addr = addr.Unmap()
-		return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified()
+		return isSensitiveAddr(addr.Unmap())
 	}
-	return false
+	// netip rejected the form. A numeric-looking host (bare integer such as
+	// 2130706433, octal 0177.0.0.1, or hex 0x7f.0.0.1) is interpreted
+	// inconsistently across resolvers and can silently map to loopback or a
+	// private range, so classify it as sensitive instead of treating it as a
+	// DNS name.
+	return isAmbiguousNumericHost(h)
+}
+
+// isAmbiguousNumericHost reports whether h is a numeric IP spelling that
+// netip.ParseAddr deliberately rejects (leading zeros, 0x hex, or an integer
+// form). Such hosts bypass naive "parse as IP, else DNS" logic.
+func isAmbiguousNumericHost(h string) bool {
+	if h == "" || strings.ContainsRune(h, ':') {
+		return false // IPv6 literals are handled by ParseAddr above
+	}
+	if strings.Contains(h, "0x") {
+		return true
+	}
+	hasDigit := false
+	for _, c := range h {
+		if c >= '0' && c <= '9' {
+			hasDigit = true
+			continue
+		}
+		if c != '.' {
+			return false // a letter: a DNS name
+		}
+	}
+	return hasDigit
+}
+
+// isSensitiveAddr reports whether addr points into a loopback, private,
+// link-local, shared, benchmark, documentation, multicast, or reserved range
+// that must never be a BYOK endpoint destination.
+func isSensitiveAddr(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	if addr.Is4() {
+		o := addr.As4()
+		switch {
+		case o[0] == 100 && o[1] >= 64 && o[1] <= 127: // 100.64.0.0/10 shared
+			return true
+		case o[0] == 192 && o[1] == 0 && o[2] <= 2: // 192.0.0.0/24 + TEST-NET-1
+			return true
+		case o[0] == 198 && (o[1] == 18 || o[1] == 19): // 198.18.0.0/15 benchmark
+			return true
+		case o[0] == 198 && o[1] == 51 && o[2] == 100: // 198.51.100.0/24 TEST-NET-2
+			return true
+		case o[0] == 203 && o[1] == 0 && o[2] == 113: // 203.0.113.0/24 TEST-NET-3
+			return true
+		case o[0] >= 240: // 240.0.0.0/4 reserved + broadcast
+			return true
+		}
+		return false
+	}
+	// IPv6: documentation range 2001:db8::/32.
+	b := addr.As16()
+	return b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8
 }
 
 // validateEndpointPolicy enforces identical URL and private-endpoint governance

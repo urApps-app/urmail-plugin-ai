@@ -281,7 +281,7 @@ func onDeactivate() (rc int32) {
 	if err != nil {
 		return plugingo.OutputJSON(lifecycleEventResponse{OK: false, Error: err.Error()})
 	}
-	app.OnDeactivate(context.Background())
+	app.OnDeactivate(context.Background(), req.PurgeData)
 	return plugingo.OutputJSON(lifecycleEventResponse{OK: true})
 }
 

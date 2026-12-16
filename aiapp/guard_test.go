@@ -406,3 +406,30 @@ func TestBYOKStoredKeyRequiresReentryToChangeDestination(t *testing.T) {
 		t.Fatalf("clear_api_key with endpoint change failed: %+v", got)
 	}
 }
+
+func TestAmbiguousNumericHostsArePrivate(t *testing.T) {
+	// Numeric IP spellings that netip rejects must not slip through as "DNS names".
+	for _, h := range []string{
+		"2130706433",       // decimal integer form of 127.0.0.1
+		"0177.0.0.1",       // octal form
+		"0177.000.000.001", // octal with leading zeros
+		"0x7f.0.0.1",       // hex form
+		"0x7f000001",       // hex integer form
+	} {
+		if !isPrivateOrLocalHost(h) {
+			t.Fatalf("numeric host %q must be treated as private", h)
+		}
+	}
+	// Expanded reserved-range checks for parsed literals.
+	for _, h := range []string{"100.64.0.1", "192.0.2.5", "198.18.0.9", "198.51.100.7", "203.0.113.9", "240.1.2.3", "255.255.255.255", "224.0.0.1", "2001:db8::1"} {
+		if !isPrivateOrLocalHost(h) {
+			t.Fatalf("reserved address %q must be treated as private", h)
+		}
+	}
+	// Ordinary public DNS names and public addresses stay allowed.
+	for _, h := range []string{"api.openai.com", "generativelanguage.googleapis.com", "8.8.8.8", "2606:4700:4700::1111"} {
+		if isPrivateOrLocalHost(h) {
+			t.Fatalf("public host %q must not be treated as private", h)
+		}
+	}
+}

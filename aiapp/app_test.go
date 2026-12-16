@@ -347,3 +347,96 @@ func TestGeminiProviderCompletionAndModelTest(t *testing.T) {
 		t.Fatalf("expected systemInstruction and contents in Gemini body, got %v", gotBody)
 	}
 }
+
+func TestLegacyConfigMigratedToSecretKVOnRead(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(PluginConfig{
+		Provider:         ProviderOpenAI,
+		Endpoint:         "https://api.openai.com/v1",
+		Model:            "gpt-4o-mini",
+		PersonalBYOKMode: "allowed",
+	})
+	app, _ := NewWASMPlugin(plat)
+
+	legacyRaw, _ := json.Marshal(userAIConfig{
+		UseCustom: true,
+		Provider:  ProviderOpenAI,
+		Endpoint:  "https://api.openai.com/v1",
+		Model:     "gpt-4o-mini",
+		APIKey:    "sk-legacy-123",
+	})
+	_ = plat.KVPut(ctx, userConfigLegacyKVKey(7), legacyRaw, 0)
+
+	got, found, err := app.getUserConfig(ctx, 7)
+	if err != nil || !found || got.APIKey != "sk-legacy-123" {
+		t.Fatalf("legacy fallback read failed: found=%v err=%v cfg=%+v", found, err, got)
+	}
+	// The plaintext legacy entry must have been migrated into the secret KV
+	// and removed in the same call.
+	secretRaw, secretExists := plat.kv[userConfigSecretKVKey(7)]
+	if !secretExists {
+		t.Fatal("expected secret:user_cfg:7 to exist after legacy migration")
+	}
+	if string(secretRaw) != string(legacyRaw) {
+		t.Fatal("migrated secret value must match the legacy value")
+	}
+	if _, stillLegacy := plat.kv[userConfigLegacyKVKey(7)]; stillLegacy {
+		t.Fatal("expected legacy user_cfg:7 to be deleted immediately after migration")
+	}
+}
+
+func TestProviderResponseSizeCapped(t *testing.T) {
+	big := strings.Repeat("A", maxHTTPResponseB64+8)
+	plat := newFakePlatform(PluginConfig{
+		Provider:         ProviderOpenAI,
+		Endpoint:         "https://api.openai.com/v1",
+		Model:            "gpt-4o-mini",
+		PersonalBYOKMode: "allowed",
+	})
+	plat.httpFn = func(_ HostHTTPRequest) (HostHTTPResponse, error) {
+		return HostHTTPResponse{Status: 200, BodyB64: big}, nil
+	}
+	app, _ := NewWASMPlugin(plat)
+	_, _, err := doPluginHTTPJSON(context.Background(), app.plat, "POST", "https://api.openai.com/v1/chat/completions", nil, nil, 1000)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("expected oversized response to be rejected, got err=%v", err)
+	}
+}
+
+func TestOnDeactivatePurgeDataWipesKV(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(PluginConfig{
+		Provider:         ProviderOpenAI,
+		Endpoint:         "https://api.openai.com/v1",
+		Model:            "gpt-4o-mini",
+		PersonalBYOKMode: "allowed",
+	})
+	app, _ := NewWASMPlugin(plat)
+
+	// Seed every namespace the plugin owns.
+	cfgRaw, _ := json.Marshal(userAIConfig{Provider: ProviderOpenAI, APIKey: "sk-1"})
+	_ = plat.KVPut(ctx, userConfigLegacyKVKey(9), cfgRaw, 0)
+	_ = plat.KVPut(ctx, userConfigSecretKVKey(9), cfgRaw, 0)
+	receipt, _ := json.Marshal(taskReceipt{Status: "completed"})
+	_ = plat.KVPut(ctx, "secret:task:9:abcd", receipt, 0)
+
+	app.OnDeactivate(ctx, true)
+
+	if len(plat.kv) != 0 {
+		t.Fatalf("expected all plugin KV keys purged, remaining: %v", plat.kv)
+	}
+}
+
+func TestOnDeactivateWithoutPurgeKeepsKV(t *testing.T) {
+	ctx := context.Background()
+	plat := newFakePlatform(PluginConfig{Provider: ProviderOpenAI, Endpoint: "https://api.openai.com/v1", Model: "gpt-4o-mini", PersonalBYOKMode: "allowed"})
+	app, _ := NewWASMPlugin(plat)
+	cfgRaw, _ := json.Marshal(userAIConfig{Provider: ProviderOpenAI, APIKey: "sk-1"})
+	_ = plat.KVPut(ctx, userConfigSecretKVKey(9), cfgRaw, 0)
+
+	app.OnDeactivate(ctx, false)
+
+	if _, ok := plat.kv[userConfigSecretKVKey(9)]; !ok {
+		t.Fatal("without purge_data the stored BYOK config must be retained")
+	}
+}

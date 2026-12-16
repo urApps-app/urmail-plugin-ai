@@ -232,10 +232,48 @@ func (p *WASMPlugin) OnActivate(_ context.Context) {
 	p.plat.Log("info", "urmail-ai activated", nil)
 }
 
-// OnDeactivate resets cached configuration and logs plugin deactivation.
-func (p *WASMPlugin) OnDeactivate(_ context.Context) {
+// OnDeactivate resets cached configuration and logs plugin deactivation. When
+// purge is set the host asked the plugin to erase its stored data, so every KV
+// key the plugin owns is deleted before returning (F-1256730c81).
+func (p *WASMPlugin) OnDeactivate(ctx context.Context, purge bool) {
 	p.InvalidateConfig()
+	if purge {
+		if err := p.purgeAllData(ctx); err != nil {
+			p.plat.Log("warn", "urmail-ai purge_data incomplete", map[string]any{"error": err.Error()})
+		}
+	}
 	p.plat.Log("info", "urmail-ai deactivated", nil)
+}
+
+// purgePrefixes lists every KV namespace the plugin writes: legacy plaintext
+// BYOK config, encrypted BYOK config, and task receipts.
+var purgePrefixes = []string{"user_cfg:", "secret:user_cfg:", "secret:task:"}
+
+// purgeAllData enumerates and deletes every plugin KV key, looping until each
+// prefix is exhausted so more than one listing page is always drained.
+func (p *WASMPlugin) purgeAllData(ctx context.Context) error {
+	const listLimit = 100
+	var firstErr error
+	for _, prefix := range purgePrefixes {
+		for {
+			keys, err := p.plat.KVList(ctx, prefix, listLimit)
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				break
+			}
+			for _, key := range keys {
+				if err := p.plat.KVDelete(ctx, key); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			}
+			if len(keys) < listLimit {
+				break
+			}
+		}
+	}
+	return firstErr
 }
 
 func (p *WASMPlugin) handleGetMailboxPreferences(ctx context.Context, req PluginHTTPRequest) PluginHTTPResponse {
@@ -317,7 +355,10 @@ func (p *WASMPlugin) handlePutMailboxSettings(ctx context.Context, req PluginHTT
 	if err := p.plat.KVPut(ctx, userConfigSecretKVKey(mailboxID), raw, 0); err != nil {
 		return jsonError(503, "AI_UNAVAILABLE", err.Error())
 	}
-	_ = p.plat.KVDelete(ctx, userConfigLegacyKVKey(mailboxID))
+	// A plaintext legacy entry must not silently survive a failed delete.
+	if err := p.plat.KVDelete(ctx, userConfigLegacyKVKey(mailboxID)); err != nil {
+		return jsonError(503, "AI_UNAVAILABLE", err.Error())
+	}
 
 	toSave.KeyConfigured = toSave.APIKey != ""
 	toSave.APIKey = ""
@@ -341,6 +382,16 @@ func (p *WASMPlugin) getUserConfig(ctx context.Context, mailboxID int64) (userAI
 		// Graceful fallback for legacy unencrypted entries or older hosts.
 		raw, found, err = p.plat.KVGet(ctx, userConfigLegacyKVKey(mailboxID))
 		if err != nil || !found {
+			return userAIConfig{}, false, err
+		}
+		// Migrate the legacy plaintext entry into the encrypted secret KV and
+		// drop the plaintext copy in the same call. Both errors are checked: a
+		// half-finished migration must surface instead of leaving a readable
+		// plaintext BYOK key behind (X-2e6dac40aa).
+		if err := p.plat.KVPut(ctx, userConfigSecretKVKey(mailboxID), raw, 0); err != nil {
+			return userAIConfig{}, false, err
+		}
+		if err := p.plat.KVDelete(ctx, userConfigLegacyKVKey(mailboxID)); err != nil {
 			return userAIConfig{}, false, err
 		}
 	}

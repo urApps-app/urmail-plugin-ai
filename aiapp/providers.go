@@ -127,6 +127,10 @@ func fetchModelsWithProvider(ctx context.Context, plat Platform, cfg providerCon
 	}
 }
 
+// maxHTTPResponseB64 bounds the base64 response body accepted from the host
+// (16 MiB decoded; ~21.8 MiB of base64 characters).
+const maxHTTPResponseB64 = ((16 << 20) + 2) / 3 * 4
+
 func doPluginHTTPJSON(ctx context.Context, plat Platform, method, targetURL string, headers map[string]string, payload any, timeoutMS int) (int, []byte, error) {
 	var bodyB64 string
 	if payload != nil {
@@ -154,6 +158,12 @@ func doPluginHTTPJSON(ctx context.Context, plat Platform, method, targetURL stri
 	}
 	var respBytes []byte
 	if resp.BodyB64 != "" {
+		// Refuse oversized payloads before decoding: provider completions are
+		// small JSON documents, and a hostile or runaway endpoint must not be
+		// able to drive the plugin into its 64 MB WASM memory ceiling.
+		if len(resp.BodyB64) > maxHTTPResponseB64 {
+			return resp.Status, nil, fmt.Errorf("%w: response too large", errInvalidResponse)
+		}
 		respBytes, err = base64.StdEncoding.DecodeString(resp.BodyB64)
 		if err != nil {
 			return resp.Status, nil, fmt.Errorf("%w: decode response body: %s", errInvalidResponse, err.Error())
