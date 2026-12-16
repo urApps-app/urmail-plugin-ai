@@ -3,7 +3,7 @@
   "kind": "plugin",
   "id": "urmail-ai",
   "name": "AI Mail Assistant",
-  "version": "4.2.1",
+  "version": "4.2.2",
   "icon": "assets/icon.svg",
   "publisher": "urmail-official",
   "description": "Privacy-first AI assistant for email reading, writing, and phishing analysis supporting OpenAI-compatible gateways, Anthropic, Azure OpenAI, Google Gemini, and local Ollama.",
@@ -45,6 +45,7 @@
     "title": "AI Assistant Personal Settings",
     "type": "object",
     "x-endpoint": "/preferences",
+    "x-ai-cloud-consent-field": "use_custom",
     "x-sections": [
       {
         "id": "byok",
@@ -180,12 +181,9 @@
       },
       {
         "id": "privacy_phishing",
-        "title": "Privacy & Phishing",
+        "title": "Personal BYOK",
         "title_key": "plugin.urmail-ai.section.privacy_phishing",
         "fields": [
-          "enable_reading_assist",
-          "enable_writing_assist",
-          "enable_phishing_check",
           "personal_byok_mode",
           "approved_byok_endpoints"
         ]
@@ -272,30 +270,6 @@
           "field": "allow_private_endpoint",
           "equals": true
         }
-      },
-      "enable_reading_assist": {
-        "type": "boolean",
-        "title": "Enable Reading Assist",
-        "title_key": "plugin.urmail-ai.config.enable_reading_assist.title",
-        "description": "Allow AI email summarization and reading insights in Webmail.",
-        "description_key": "plugin.urmail-ai.config.enable_reading_assist.description",
-        "default": true
-      },
-      "enable_writing_assist": {
-        "type": "boolean",
-        "title": "Enable Writing Assist",
-        "title_key": "plugin.urmail-ai.config.enable_writing_assist.title",
-        "description": "Allow AI drafting, rewriting, and reply suggestions in Webmail.",
-        "description_key": "plugin.urmail-ai.config.enable_writing_assist.description",
-        "default": true
-      },
-      "enable_phishing_check": {
-        "type": "boolean",
-        "title": "Enable Phishing Check",
-        "title_key": "plugin.urmail-ai.config.enable_phishing_check.title",
-        "description": "Allow AI-powered phishing and safety analysis on incoming emails.",
-        "description_key": "plugin.urmail-ai.config.enable_phishing_check.description",
-        "default": true
       },
       "personal_byok_mode": {
         "type": "string",

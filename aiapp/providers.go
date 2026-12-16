@@ -172,6 +172,9 @@ func doPluginHTTPJSON(ctx context.Context, plat Platform, method, targetURL stri
 	if resp.Status == 401 || resp.Status == 403 {
 		return resp.Status, respBytes, errProviderUnauth
 	}
+	if resp.Status == 400 || resp.Status == 404 {
+		return resp.Status, respBytes, fmt.Errorf("%w: HTTP %d", errInvalidRequest, resp.Status)
+	}
 	if resp.Status == 429 {
 		return resp.Status, respBytes, errProviderRateLimit
 	}

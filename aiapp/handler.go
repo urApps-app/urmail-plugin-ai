@@ -22,9 +22,6 @@ type PluginConfig struct {
 	Model                       string   `json:"model"`
 	AllowPrivateEndpoint        bool     `json:"allow_private_endpoint"`
 	AllowedPrivateEndpoints     []string `json:"allowed_private_endpoints"`
-	EnableReadingAssist         bool     `json:"enable_reading_assist"`
-	EnableWritingAssist         bool     `json:"enable_writing_assist"`
-	EnablePhishingCheck         bool     `json:"enable_phishing_check"`
 	PersonalBYOKMode            string   `json:"personal_byok_mode"`
 	ApprovedBYOKEndpoints       []string `json:"approved_byok_endpoints"`
 }
@@ -34,11 +31,8 @@ func defaultPluginConfig() PluginConfig {
 		Provider:            ProviderOpenAI,
 		Endpoint:            "https://api.openai.com/v1",
 		AzureAPIVersion:     defaultAzureAPIVersion,
-		Model:               "gpt-4o-mini",
-		EnableReadingAssist: true,
-		EnableWritingAssist: true,
-		EnablePhishingCheck: true,
-		PersonalBYOKMode:    "public",
+		Model:            "gpt-4o-mini",
+		PersonalBYOKMode: "public",
 	}
 }
 
@@ -413,19 +407,6 @@ func (p *WASMPlugin) getUserConfig(ctx context.Context, mailboxID int64) (userAI
 		return userAIConfig{}, false, err
 	}
 	return cfg, true, nil
-}
-
-func isOperationAllowed(cfg PluginConfig, op string) bool {
-	switch op {
-	case "summarize", "translate", "classify":
-		return cfg.EnableReadingAssist
-	case "draft_new", "draft_reply", "polish":
-		return cfg.EnableWritingAssist
-	case "phishing":
-		return cfg.EnablePhishingCheck
-	default:
-		return false
-	}
 }
 
 func validateBYOKGovernance(cfg PluginConfig, endpoint string) error {

@@ -132,7 +132,8 @@ func (p *WASMPlugin) HandleTask(ctx context.Context, req TaskRequest) (response 
 		return TaskResponse{Error: "RECEIPT_UNAVAILABLE"}
 	}
 	output, err := completeWithProvider(ctx, p.plat, cfg, completion)
-	if errors.Is(err, errProviderUnauth) || errors.Is(err, errProviderRateLimit) {
+	if errors.Is(err, errProviderUnauth) || errors.Is(err, errProviderRateLimit) ||
+		errors.Is(err, errInvalidRequest) || errors.Is(err, errProviderDisabled) {
 		receipt.Status = "released"
 	} else if err == nil {
 		validated, e := validateOperationOutput(op, output.Content)
@@ -142,6 +143,9 @@ func (p *WASMPlugin) HandleTask(ctx context.Context, req TaskRequest) (response 
 				receipt.Tokens = res.MaxTokens
 			} // The upstream omitted usage. Charge the disclosed upper bound.
 			receipt.CostMicros = taskCost(receipt.Tokens, rate)
+		} else if res.Payer == "personal" {
+			// Personal BYOK does not hold company budget; release invalid model output so the user can retry.
+			receipt.Status = "released"
 		}
 	}
 	if err = p.saveTaskReceipt(ctx, key, receipt); err != nil {
@@ -171,7 +175,7 @@ func (p *WASMPlugin) resolveTask(ctx context.Context, mailbox int64, op string, 
 	// Reload on both phases so a configuration change cannot redirect a call.
 	p.InvalidateConfig()
 	cfg, err := p.loadConfig(ctx)
-	if err != nil || !isOperationAllowed(cfg, op) {
+	if err != nil {
 		return providerConfig{}, taskResolution{}, nil, errProviderDisabled
 	}
 	selected := providerConfig{
