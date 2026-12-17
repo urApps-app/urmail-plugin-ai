@@ -87,3 +87,28 @@ func TestTaskResolutionReceiptAndConfigurationFence(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasedAcknowledgementAndNewExecution(t *testing.T) {
+	cfg := defaultPluginConfig()
+	cfg.Provider = ProviderOllama
+	cfg.Endpoint = "https://inference.example"
+	plat := newFakePlatform(cfg)
+	calls := 0
+	plat.httpFn = func(req HostHTTPRequest) (HostHTTPResponse, error) {
+		calls++
+		return HostHTTPResponse{Status: 429}, nil
+	}
+	app, _ := NewWASMPlugin(plat)
+	input := operationInput{Body: "test"}
+	one := runTaskTest(t, app, "summary@1", "summary-review", input)
+	ack := app.HandleTask(context.Background(), TaskRequest{Contract: "ai.task@1", ID: "summary@1", MailboxID: 42, RequestID: "summary-review", Operation: "reconcile", Payload: json.RawMessage(`{"acknowledged":true}`)})
+	two := runTaskTest(t, app, "summary@1", "summary-review", input)
+	t.Logf("first=%s ack=%v second=%s calls=%d", one.Status, ack.OK, two.Status, calls)
+	if !ack.OK || one.Status != "released" || two.Status != "released" || calls != 1 {
+		t.Fatal("replaying a released execution must preserve its receipt")
+	}
+	runTaskTest(t, app, "summary@1", "new-execution", input)
+	if calls != 2 {
+		t.Error("retry did not reach provider")
+	}
+}

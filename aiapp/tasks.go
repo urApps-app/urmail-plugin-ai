@@ -87,7 +87,13 @@ func (p *WASMPlugin) HandleTask(ctx context.Context, req TaskRequest) (response 
 		_ = json.Unmarshal(req.Payload, &meta)
 		if meta.Acknowledged {
 			if found {
-				if err := p.saveTaskReceipt(ctx, key, taskReceipt{Status: "uncertain"}); err != nil {
+				var receipt taskReceipt
+				if json.Unmarshal(raw, &receipt) != nil {
+					return TaskResponse{Error: "RECEIPT_UNAVAILABLE"}
+				}
+				// Acknowledgement erases content, preserving the terminal status and usage.
+				receipt.Result = nil
+				if err := p.saveTaskReceipt(ctx, key, receipt); err != nil {
 					return TaskResponse{Error: "RECEIPT_UNAVAILABLE"}
 				}
 			}

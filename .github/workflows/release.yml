@@ -12,7 +12,7 @@ permissions:
 env:
   # Pinned urmail core ref used to build urmailctl (pack/sign). The core repository
   # must carry this tag before any extension release is cut.
-  URMAILCTL_REF: v2.9.1
+  URMAILCTL_REF: v2.12.0
 
 jobs:
   release:
@@ -98,6 +98,7 @@ jobs:
           KEY_FILE="${RUNNER_TEMP}/signing.key"
           trap 'rm -f "${KEY_FILE}"' EXIT
           (umask 077 && printf '%s\n' "${URMAIL_OFFICIAL_SIGNING_KEY}" > "${KEY_FILE}")
+          unset URMAIL_OFFICIAL_SIGNING_KEY
           make pack URMAILCTL="${RUNNER_TEMP}/urmailctl" SIGNING_KEY="${KEY_FILE}"
 
       - name: Upload Release Asset
