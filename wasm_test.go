@@ -185,8 +185,8 @@ func TestManifestValid(t *testing.T) {
 	if !semverRE.MatchString(m.Version) {
 		t.Fatalf("manifest.version = %q, want MAJOR.MINOR.PATCH", m.Version)
 	}
-	if m.Version != "4.2.3" {
-		t.Fatalf("manifest.version = %q, want %q", m.Version, "4.2.3")
+	if m.Version != "4.2.4" {
+		t.Fatalf("manifest.version = %q, want %q", m.Version, "4.2.4")
 	}
 	if m.Kind != "plugin" {
 		t.Fatalf("manifest.kind = %q, want %q", m.Kind, "plugin")
@@ -202,7 +202,7 @@ func TestManifestValid(t *testing.T) {
 		m.Compatibility.HostABI != "^3.0.0" ||
 		m.Compatibility.HostAPI != "^1.0.0" ||
 		m.Compatibility.UrmailVersion != ">=2.0.0 <3.0.0" ||
-		m.Compatibility.TestedUpTo != "2.12.0" {
+		m.Compatibility.TestedUpTo != "2.13.0" {
 		t.Fatalf("unexpected compatibility config: %+v", m.Compatibility)
 	}
 	if m.Icon != "assets/icon.svg" {
