@@ -69,7 +69,7 @@ func TestTaskResolutionReceiptAndConfigurationFence(t *testing.T) {
 	r := TaskRequest{Contract: "ai.task@1", ID: "summary@1", MailboxID: 42, Operation: "resolve", Payload: metadata}
 	resolve := app.HandleTask(ctx, r)
 	res := resolve.Data.(taskResolution)
-	if res.Locality != "cloud" || res.Payer != "company" {
+	if !res.LocalizedSummary || res.Locality != "cloud" || res.Payer != "company" {
 		t.Fatal(res)
 	}
 	cfg.Model = "updated"

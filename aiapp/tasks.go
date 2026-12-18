@@ -26,12 +26,13 @@ type TaskResponse struct {
 }
 
 type taskResolution struct {
-	Locality       string `json:"locality"`
-	Payer          string `json:"payer"`
-	ConfigRevision string `json:"config_revision"`
-	MaxTokens      int64  `json:"max_tokens"`
-	MaxCostMicros  int64  `json:"max_cost_micros"`
-	CostKnown      bool   `json:"cost_known"`
+	LocalizedSummary bool   `json:"localized_summary,omitempty"`
+	Locality         string `json:"locality"`
+	Payer            string `json:"payer"`
+	ConfigRevision   string `json:"config_revision"`
+	MaxTokens        int64  `json:"max_tokens"`
+	MaxCostMicros    int64  `json:"max_cost_micros"`
+	CostKnown        bool   `json:"cost_known"`
 }
 
 type taskReceipt struct {
@@ -123,6 +124,10 @@ func (p *WASMPlugin) HandleTask(ctx context.Context, req TaskRequest) (response 
 		return taskSuccess(taskReceipt{Status: "released"})
 	}
 	cfg, res, rate, err := p.resolveTask(ctx, req.MailboxID, op, len(body.Input))
+	// Older hosts omit optional capability flags when echoing a resolution.
+	if input.TargetLanguage == "" {
+		body.Resolution.LocalizedSummary = res.LocalizedSummary
+	}
 	if err != nil || res != body.Resolution {
 		return taskSuccess(taskReceipt{Status: "released"})
 	}
@@ -234,6 +239,11 @@ func (p *WASMPlugin) resolveTask(ctx context.Context, mailbox int64, op string, 
 	r.MaxCostMicros = taskCost(r.MaxTokens, rate)
 	data, _ := json.Marshal([]any{selected, r.Locality, r.Payer, rate, op})
 	digest := sha256.Sum256(data)
+	r.LocalizedSummary = op == "summarize"
+	if r.LocalizedSummary {
+		// A rollback between resolve and execute must not cache the wrong language.
+		digest = sha256.Sum256(append(data, []byte("summary-v4")...))
+	}
 	r.ConfigRevision = hex.EncodeToString(digest[:])
 	return selected, r, rate, nil
 }

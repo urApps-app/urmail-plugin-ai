@@ -64,6 +64,15 @@ func buildPromptRequest(plat Platform, in operationInput) (completionRequest, in
 	case "summarize":
 		version = 3
 		constraint := "Summarize the key facts strictly from the email text. Never fabricate facts, dates, people or deadlines; if facts are absent or ambiguous, leave the corresponding lists empty."
+		if in.TargetLanguage != "" {
+			switch in.TargetLanguage {
+			case "zh-CN", "en":
+				version = 4
+				constraint += " Write all bullets, task descriptions and event labels in " + in.TargetLanguage + ". Preserve names, identifiers and ISO dates. The language field still reports the source email language."
+			default:
+				return completionRequest{}, 0, errInvalidRequest
+			}
+		}
 		if in.LengthLimit > 0 {
 			constraint += fmt.Sprintf(" Each bullet in \"bullets\" must be at most %d characters long; shorten the wording of every bullet, never drop facts to fit.", in.LengthLimit)
 		}
