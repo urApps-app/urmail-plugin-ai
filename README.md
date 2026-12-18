@@ -1,8 +1,10 @@
 # urmail-ai
 
+Version 4.3.1 · Publish bilingual upgrade notes and verify both signed catalogs. Model settings, consent and budget limits are unchanged. No manual upgrade steps are required.
+
 Official AI Mail Assistant WASM plugin (`.urplug`) for [urMail](https://github.com/urApps-app/urmail).
 
-Version **4.3.0** implements the six `ai.task@1` tasks in urMail 2.x (tested up to `2.14.0`). Members use the workspace reading pane and composer. The application owns the OpenAI-compatible (including `o1`/`o3`/`o4`/`gpt-5` reasoning models), Anthropic, Azure OpenAI (with configurable `api-version`), Google Gemini, and Ollama connections and encrypted personal keys.
+Version **4.3.1** implements the six `ai.task@1` tasks in urMail 2.x (tested up to `2.15.0`). Members use the workspace reading pane and composer. The application owns the OpenAI-compatible (including `o1`/`o3`/`o4`/`gpt-5` reasoning models), Anthropic, Azure OpenAI (with configurable `api-version`), Google Gemini, and Ollama connections and encrypted personal keys.
 
 The core resolves the effective payer, destination and maximum usage before it sends content. Company budgets, cloud grants, durable summaries and history are managed by the core. Local endpoints require operator approval in the application configuration and the host network allowlist. Public Ollama endpoints are cloud providers. Unknown upstream outcomes preserve the reservation and use the same operation ID for receipt lookup. Encrypted recovery receipts expire after 24 hours.
 
